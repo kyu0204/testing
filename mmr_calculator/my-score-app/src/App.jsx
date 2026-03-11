@@ -1,7 +1,9 @@
 // ═══════════════════════════════════════════════════════════════
-// src/App.jsx  ─  버그 수정본
-// 수정 내용: toLowerCase() 후 대문자 비교 버그 전수 수정
-//   "Blue"/"Red" → "blue"/"red" (toLowerCase 이후 비교는 항상 소문자)
+// src/App.jsx  ─  SCORE ENGINE v2.0
+// 수정 내용: 신규 지표 전면 반영
+//   A4 bounty / B3 dpg / C4 CS리드 / C5 레벨리드 / C6~C8
+//   D3 카정분리 / D5 로밍 / E1~E3 / F2 mitigated / F3 구조물
+//   DEAD_PENALTY / SURVIVAL_BONUS
 // ═══════════════════════════════════════════════════════════════
 import { useState, useEffect } from "react";
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
@@ -34,11 +36,88 @@ const TIER_COLORS = {
   IRON: "#8B7355",
 };
 const ROLE_TARGETS = {
-  TOP: { kp: 0.55, dmg: 0.22, gpm: 400, cc: 20, absorb: 0.3, cw: 1.0 },
-  JUG: { kp: 0.7, dmg: 0.18, gpm: 370, cc: 15, absorb: 0.2, cw: 1.0 },
-  MID: { kp: 0.55, dmg: 0.28, gpm: 400, cc: 8, absorb: 0.15, cw: 1.0 },
-  ADC: { kp: 0.55, dmg: 0.28, gpm: 450, cc: 8, absorb: 0.15, cw: 1.0 },
-  SUP: { kp: 0.7, dmg: 0.1, gpm: 250, cc: 30, absorb: 0.2, cw: 2.0 },
+  TOP: {
+    kp: 0.55,
+    dmg: 0.22,
+    gpm: 400,
+    cc: 20,
+    absorb: 0.3,
+    cw: 1.0,
+    vs: 1.2,
+    wk: 0.8,
+    dpg: 1.2,
+    dead: 0.1,
+    dpm: null,
+    life: null,
+  },
+  JUG: {
+    kp: 0.7,
+    dmg: 0.18,
+    gpm: 370,
+    cc: 15,
+    absorb: 0.2,
+    cw: 1.0,
+    vs: 1.5,
+    wk: 1.2,
+    dpg: 1.0,
+    dead: 0.07,
+    dpm: null,
+    life: null,
+  },
+  MID: {
+    kp: 0.55,
+    dmg: 0.28,
+    gpm: 400,
+    cc: 8,
+    absorb: 0.15,
+    cw: 1.0,
+    vs: 1.0,
+    wk: 0.8,
+    dpg: 1.8,
+    dead: 0.08,
+    dpm: 500,
+    life: 0.5,
+  },
+  ADC: {
+    kp: 0.55,
+    dmg: 0.28,
+    gpm: 450,
+    cc: 8,
+    absorb: 0.15,
+    cw: 1.0,
+    vs: 1.0,
+    wk: 0.8,
+    dpg: 1.8,
+    dead: 0.08,
+    dpm: 600,
+    life: 0.5,
+  },
+  SUP: {
+    kp: 0.7,
+    dmg: 0.1,
+    gpm: 250,
+    cc: 30,
+    absorb: 0.2,
+    cw: 2.0,
+    vs: 3.5,
+    wk: 1.5,
+    dpg: 0.5,
+    dead: 0.14,
+    dpm: 200,
+    life: 0.4,
+  },
+};
+
+// 리스폰 대기시간 BRW 테이블 (레벨 1~9, 초 단위)
+const BRW_TABLE = [10, 10, 12, 12, 14, 16, 20, 25, 28];
+
+// 페이즈별 사망 가중치 (역할 × 페이즈)
+const DEAD_PHASE_WEIGHT = {
+  TOP: { early: 2.0, mid: 1.5, late: 1.0 },
+  JUG: { early: 3.0, mid: 2.0, late: 1.0 },
+  MID: { early: 2.5, mid: 1.5, late: 1.0 },
+  ADC: { early: 2.5, mid: 1.5, late: 1.0 },
+  SUP: { early: 1.5, mid: 1.2, late: 1.0 },
 };
 const CAT_C = {
   A: "#FF6B6B",
@@ -56,7 +135,7 @@ const CAT_L = {
   E: "비전",
   F: "팀 지원",
 };
-const CAT_M = { A: 250, B: 150, C: 200, D: 150, E: 100, F: 150 };
+const CAT_M = { A: 250, B: 180, C: 220, D: 80, E: 120, F: 150 };
 const POS_ICON = { TOP: "⬆", JUG: "🌿", MID: "⚡", ADC: "🎯", SUP: "🛡" };
 const GRADE_C = {
   "S+": "#FFD700",
@@ -116,14 +195,16 @@ function getFrameAt(timeline, targetMs) {
 
 function getAt15(timeline, participantIdx) {
   const frame = getFrameAt(timeline, 900000);
-  if (!frame) return { xp: null, gold: null, damage: null, pos: null };
+  if (!frame)
+    return { xp: null, gold: null, damage: null, pos: null, cs: null };
   const p = frame[String(participantIdx)];
-  if (!p) return { xp: null, gold: null, damage: null, pos: null };
+  if (!p) return { xp: null, gold: null, damage: null, pos: null, cs: null };
   return {
     xp: p.xp ?? null,
     gold: p.gold ?? null,
     damage: p.damage ?? null,
     pos: p.pos ?? null,
+    cs: (p.minionsKilled ?? 0) + (p.jungleMinionsKilled ?? 0),
   };
 }
 
@@ -163,6 +244,96 @@ function calcMoveEfficiency(timeline, participantIdx, teamSide) {
     effectiveDist += dist * (inCombat ? 1.0 : prevD - curD > 0 ? 0.85 : 0.5);
   }
   return totalDist === 0 ? 0.6 : Math.min(0.95, effectiveDist / totalDist);
+}
+
+// ── 신규 유틸 함수 ───────────────────────────────────────────────
+
+// [2-A] quest_time "MM:SS" → 초 단위
+function parseQuestTime(str) {
+  if (!str || str === "") return null;
+  const parts = str.split(":");
+  if (parts.length !== 2) return null;
+  const [min, sec] = parts.map(Number);
+  if (isNaN(min) || isNaN(sec)) return null;
+  return min * 60 + sec;
+}
+
+// [2-B] BRW 계산
+function getBRW(level) {
+  if (level <= 9) return BRW_TABLE[Math.max(0, level - 1)];
+  return level * 2.5 + 7.5;
+}
+
+// [2-C] 사망 시 예상 리스폰 시간 (초)
+function getDeathTime(level, timestamp_ms) {
+  const t = timestamp_ms / 60000;
+  const brw = getBRW(level);
+  if (t < 15) return brw;
+  let tif = (t - 15) * 2 * 0.00425;
+  if (t > 30) tif += (t - 30) * 2 * 0.003;
+  if (t > 45) tif += (t - 45) * 2 * 0.0145;
+  tif = Math.min(tif, 0.5);
+  return brw + brw * tif;
+}
+
+// [2-D] level_timeline에서 특정 시점 레벨 조회
+function getLevelAt(participantId, timestamp, levelTimeline) {
+  if (!Array.isArray(levelTimeline)) return 1;
+  const events = levelTimeline.filter(
+    (e) => e.participantId === participantId && e.timestamp <= timestamp,
+  );
+  if (events.length === 0) return 1;
+  return events[events.length - 1].level;
+}
+
+// [2-E] 게임 시간 → 페이즈
+function getPhase(timestamp_ms) {
+  if (timestamp_ms < 900000) return "early";
+  if (timestamp_ms < 1800000) return "mid";
+  return "late";
+}
+
+// [2-F] 페이즈별 사망 시간 산출
+function calcAdjustedDeadPhase(
+  participantId,
+  killTimeline,
+  levelTimeline,
+  totalTimeSpentDead,
+) {
+  if (!Array.isArray(killTimeline)) return { early: 0, mid: 0, late: 0 };
+  const deaths = killTimeline.filter((e) => e.victimId === participantId);
+  const est = { early: 0, mid: 0, late: 0 };
+  for (const d of deaths) {
+    const level = getLevelAt(participantId, d.timestamp, levelTimeline);
+    const dt = getDeathTime(level, d.timestamp);
+    est[getPhase(d.timestamp)] += dt;
+  }
+  const totalEst = est.early + est.mid + est.late;
+  if (totalEst === 0) return est;
+  const actual = totalTimeSpentDead ?? totalEst;
+  const ratio = actual / totalEst;
+  if (ratio >= 0.85 && ratio <= 1.15) return est;
+  return {
+    early: actual * (est.early / totalEst),
+    mid: actual * (est.mid / totalEst),
+    late: actual * (est.late / totalEst),
+  };
+}
+
+// [2-G] 첫 포탑 timestamp 조회 (turret_timeline 기반)
+function getFirstTurretInfo(turretTimeline, playStats, getIdx) {
+  const killer = (playStats ?? []).find((p) => p.first_tower_kill === true);
+  if (killer) {
+    const pid = getIdx(killer.team_side, killer.position);
+    const evt = (turretTimeline ?? [])
+      .filter((e) => e.buildingType === "TOWER_BUILDING" && e.killerId === pid)
+      .sort((a, b) => a.timestamp - b.timestamp)[0];
+    if (evt) return evt.timestamp;
+  }
+  const fallback = (turretTimeline ?? [])
+    .filter((e) => e.buildingType === "TOWER_BUILDING" && e.killerId !== 0)
+    .sort((a, b) => a.timestamp - b.timestamp)[0];
+  return fallback?.timestamp ?? null;
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -215,47 +386,48 @@ function getMmr(tier) {
   return TIER_MMR[parseTierKey(tier)] ?? 1200;
 }
 
-function detectFirstTower(match, playerId) {
-  const tl = match.object_timeline ?? match.timeline_events;
-  if (!Array.isArray(tl)) return { kill: false, assist: false, time: null };
-  try {
-    for (const f of tl) {
-      for (const evt of f.events ?? []) {
-        if (evt.type === "BUILDING_KILL" && evt.isFirstTower) {
-          const ts = (evt.timestamp ?? 0) / 1000;
-          if (evt.killerId === playerId)
-            return { kill: true, assist: false, time: ts };
-          if ((evt.assistingParticipantIds ?? []).includes(playerId))
-            return { kill: false, assist: true, time: ts };
-        }
-      }
-    }
-  } catch (_) {}
-  return { kill: false, assist: false, time: null };
-}
+// detectFirstTower 제거 → getFirstTurretInfo + play_stats.first_tower_kill/assist 직접 사용
 
-function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
+function calcScore(
+  ps,
+  playerInfo,
+  opp,
+  oppInfo,
+  match,
+  teamStats,
+  allPlayStats,
+) {
   const role = (ps.position || "TOP").toUpperCase();
   const t = ROLE_TARGETS[role] ?? ROLE_TARGETS.TOP;
   const durMin = Math.max(1, (match.game_duration || 1800) / 60);
   const timeline = match.timeline;
+  const killTimeline = match.kill_timeline ?? [];
+  const levelTimeline = match.level_timeline ?? [];
+  const turretTimeline = match.turret_timeline ?? [];
+
   const myIdx = getParticipantIdx(ps.team_side, ps.position);
   const oppIdx = opp ? getParticipantIdx(opp.team_side, opp.position) : null;
+  const myParticipantId = myIdx;
+  const oppParticipantId = oppIdx;
+
   const my15 = getAt15(timeline, myIdx);
   const opp15 = oppIdx
     ? getAt15(timeline, oppIdx)
-    : { xp: null, gold: null, damage: null };
+    : { xp: null, gold: null, damage: null, cs: null };
   const raw = {};
 
+  // ── A. 전투 기여 ────────────────────────────────────────────
   const tkills = Math.max(1, teamStats.kills);
   const kp = (ps.kills + ps.assists) / tkills;
   raw.A1 = Math.min(
     100,
     (kp / t.kp) * 85 + (kp > 0.9 ? 15 : kp > 0.8 ? 10 : 0),
   );
+
   const tdeaths = Math.max(1, teamStats.deaths);
   const ds = ps.deaths / tdeaths;
   raw.A2 = Math.max(-50, Math.min(40, -(ds - 0.2) * 250));
+
   const tdmg = Math.max(1, teamStats.damage);
   const dmgShare = (ps.damage_dealt || 0) / tdmg;
   raw.A3 = Math.min(
@@ -263,11 +435,28 @@ function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
     (dmgShare / t.dmg) * 80 + (teamStats.topDmgId === ps.player_id ? 10 : 0),
   );
 
+  // A4 현상금 킬
+  let bountyScore = 0;
+  for (const evt of killTimeline) {
+    const bounty = evt.bounty ?? 0;
+    if (bounty < 2) continue;
+    if (evt.killerId === myParticipantId) bountyScore += bounty * 3;
+    else if ((evt.assistIds ?? []).includes(myParticipantId))
+      bountyScore += bounty * 1.5;
+  }
+  raw.A4 = Math.min(30, bountyScore);
+
+  // ── B. 경제 효율 ────────────────────────────────────────────
   const gpm = (ps.gold_earned || 0) / durMin;
   raw.B1 = Math.min(75, (gpm / t.gpm) * 60);
+
   const ge = ps.gold_earned > 0 ? (ps.gold_spent || 0) / ps.gold_earned : 0;
   raw.B2 = Math.min(75, ge * 70) + (ge < 0.7 ? -10 : 0);
 
+  const dpg = ps.gold_earned > 0 ? (ps.damage_dealt || 0) / ps.gold_earned : 0;
+  raw.B3 = Math.min(30, (dpg / t.dpg) * 25);
+
+  // ── C. 라인전 성과 ───────────────────────────────────────────
   raw.C1 =
     my15.xp !== null && opp15.xp !== null
       ? Math.max(-20, Math.min(40, ((my15.xp - opp15.xp) / 500) * 40))
@@ -280,95 +469,190 @@ function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
     my15.damage !== null && opp15.damage !== null
       ? Math.max(-15, Math.min(30, ((my15.damage - opp15.damage) / 1000) * 30))
       : 0;
-  raw.C4 = Math.min(40, (ps.solo_kills || 0) * 12);
-  const fti = detectFirstTower(match, ps.player_id);
-  raw.C5 = Math.min(
+
+  // C4 CS 리드 @15
+  raw.C4 =
+    my15.cs !== null && opp15.cs !== null
+      ? Math.max(-15, Math.min(30, ((my15.cs - opp15.cs) / 10) * 20))
+      : 0;
+
+  // C5 레벨 리드 @15
+  const myLv15 = getLevelAt(myParticipantId, 900000, levelTimeline);
+  const oppLv15 = oppParticipantId
+    ? getLevelAt(oppParticipantId, 900000, levelTimeline)
+    : myLv15;
+  raw.C5 = Math.max(-10, Math.min(20, (myLv15 - oppLv15) * 10));
+
+  // C6 솔로킬
+  raw.C6 = Math.min(40, (ps.solo_kills || 0) * 12);
+
+  // C7 첫 포탑 (turret_timeline 기반)
+  const firstTurretTime = getFirstTurretInfo(
+    turretTimeline,
+    allPlayStats,
+    getParticipantIdx,
+  );
+  const isFtKill = ps.first_tower_kill === true;
+  const isFtAssist = ps.first_tower_assist === true;
+  const ftEarly = firstTurretTime !== null && firstTurretTime < 900000;
+  raw.C7 = Math.min(
     60,
-    fti.kill
-      ? 50 + (fti.time < 900 ? 10 : 0)
-      : fti.assist
-        ? 25 + (fti.time && fti.time < 900 ? 10 : 0)
+    isFtKill
+      ? 50 + (ftEarly ? 10 : 0)
+      : isFtAssist
+        ? 25 + (ftEarly ? 10 : 0)
         : 0,
   );
 
+  // C8 퀘스트 완료 시간
+  const myQT = parseQuestTime(ps.quest_time);
+  const oppQT = opp ? parseQuestTime(opp.quest_time) : null;
+  raw.C8 =
+    myQT !== null && oppQT !== null
+      ? Math.max(-10, Math.min(20, ((oppQT - myQT) / 60) * 15))
+      : 0;
+
+  // ── D. 동선/정글 ─────────────────────────────────────────────
   const moveEff = calcMoveEfficiency(timeline, myIdx, ps.team_side);
-  raw.D1 = Math.min(80, moveEff * 84);
+  raw.D1 = role === "JUG" ? 0 : Math.min(30, moveEff * 0.3 * 100);
+
+  // D5 로밍 킬 (MID/SUP/JUG)
+  let roamingScore = (ps.kills_early_roaming || 0) * 8;
+  if (roamingScore > 0 && killTimeline.length > 0) {
+    const roamKills = killTimeline.filter(
+      (e) =>
+        e.killerId === myParticipantId &&
+        e.position !== null &&
+        e.timestamp < 900000,
+    );
+    const confirmedRatio =
+      roamKills.length / Math.max(1, ps.kills_early_roaming || 1);
+    if (confirmedRatio > 0)
+      roamingScore *= Math.min(1.3, 1 + confirmedRatio * 0.3);
+  }
+  raw.D5 = ["MID", "SUP", "JUG"].includes(role)
+    ? Math.min(20, roamingScore)
+    : 0;
+
   raw.D2_scuttle = 0;
-  raw.D2_counter = 0;
-  raw.D2_gank = 0;
-  raw.D2 = 0;
+  raw.D3 = 0;
+  raw.D3_small = 0;
+  raw.D3_large = 0;
+  raw.D4 = 0;
   if (role === "JUG") {
     const estScuttles = Math.max(1, Math.floor(durMin / 5));
     raw.D2_scuttle = Math.min(
       20,
       ((ps.scuttle_crab_kills || 0) / estScuttles) * 40,
     );
-    raw.D2_counter = Math.min(
+    raw.D3_small = Math.min(
       25,
-      ((ps.enemy_jungle_minions_kills || 0) / 30) * 50,
+      ((ps.enemy_jungle_minions_kills || 0) / 30) * 25,
     );
-    raw.D2_gank = Math.min(25, (ps.kills_early_jungle || 0) * 7);
-    raw.D2 = raw.D2_scuttle + raw.D2_counter + raw.D2_gank;
+    raw.D3_large = Math.min(
+      25,
+      ((ps.enemy_jungle_monster_kills || 0) / 6) * 25,
+    );
+    raw.D3 = raw.D3_small + raw.D3_large;
+    raw.D4 = Math.min(25, (ps.kills_early_jungle || 0) * 7);
   }
 
+  // ── E. 비전 ──────────────────────────────────────────────────
+  const vsPM = (ps.vision_score || 0) / durMin;
+  raw.E1 = Math.min(50, (vsPM / t.vs) * 45);
+
   const cwP10 = (ps.vision_wards_bought || 0) / (durMin / 10);
-  raw.E1 = Math.min(50, (cwP10 / t.cw) * 45);
-  raw.E2 =
-    ps.vision_score != null
-      ? Math.min(50, (ps.vision_score / durMin) * 12)
-      : Math.min(
-          50,
-          (((ps.wards_placed || 0) + (ps.wards_killed || 0) * 1.5) / durMin) *
-            40,
-        );
+  raw.E2 = Math.min(40, (cwP10 / t.cw) * 35);
 
+  const wkPer5 = (ps.wards_killed || 0) / (durMin / 5);
+  raw.E3 = Math.min(30, (wkPer5 / t.wk) * 25);
+
+  // ── F. 팀 지원 ────────────────────────────────────────────────
   raw.F1 = Math.min(75, ((ps.total_time_cc_dealt || 0) / durMin / t.cc) * 65);
-  const tabsorb = Math.max(1, teamStats.damageTaken);
-  raw.F2 = Math.min(
-    75,
-    ((ps.total_damage_taken || 0) / tabsorb / t.absorb) * 65,
-  );
 
-  const dMax = role === "JUG" ? 150 : 80;
+  const myAbsorb =
+    (ps.total_damage_taken || 0) + (ps.damage_self_mitigated || 0) * 0.5;
+  const teamAbsorb = Math.max(1, teamStats.absorption);
+  raw.F2 = Math.min(75, (myAbsorb / (teamAbsorb / 5) / t.absorb) * 65);
+
+  const structScore =
+    (ps.turret_takedowns || 0) * 2 + (ps.inhibitor_takedowns || 0) * 5;
+  raw.F3 = Math.min(40, (structScore / durMin) * 10);
+
+  // ── 카테고리 합산 ─────────────────────────────────────────────
   const cats_raw = {
-    A: Math.min(250, ((raw.A1 + raw.A2 + raw.A3) / 250) * 250),
-    B: Math.min(150, raw.B1 + raw.B2),
+    A: Math.min(250, raw.A1 + raw.A2 + raw.A3 + raw.A4),
+    B: Math.min(180, raw.B1 + raw.B2 + raw.B3),
     C: Math.min(
-      200,
-      ((raw.C1 + raw.C2 + raw.C3 + raw.C4 + raw.C5) / 210) * 200,
+      220,
+      raw.C1 + raw.C2 + raw.C3 + raw.C4 + raw.C5 + raw.C6 + raw.C7 + raw.C8,
     ),
-    D: Math.min(150, ((raw.D1 + raw.D2) / dMax) * 150),
-    E: Math.min(100, raw.E1 + raw.E2),
-    F: Math.min(150, raw.F1 + raw.F2),
+    D: Math.min(
+      80,
+      role === "JUG"
+        ? raw.D2_scuttle + raw.D3 + raw.D4 + raw.D5
+        : raw.D1 + raw.D5,
+    ),
+    E: Math.min(120, raw.E1 + raw.E2 + raw.E3),
+    F: Math.min(150, raw.F1 + raw.F2 + raw.F3),
   };
   const total_raw = Math.round(
     Object.values(cats_raw).reduce((a, b) => a + b, 0),
   );
 
+  // ── 보정 계수 ─────────────────────────────────────────────────
   const myMmr = getMmr(playerInfo?.current_tier);
   const oppMmr = getMmr(oppInfo?.current_tier);
   const allMmr = teamStats.allMmr ?? [myMmr];
   const avgMmr = allMmr.reduce((a, b) => a + b, 0) / allMmr.length;
-
-  const effMyMmr = laneMmrs?.myLaningMmr ?? myMmr;
-  const effOppMmr = laneMmrs?.oppLaningMmr ?? oppMmr;
-
-  const oppBonus = Math.max(0.8, 1 + ((effOppMmr - effMyMmr) / 2000) * 0.5);
-
+  const oppBonus = Math.max(0.8, 1 + ((oppMmr - myMmr) / 2000) * 0.5);
   const handicap = Math.min(60, Math.max(0, ((avgMmr - myMmr) / 100) * 15));
   const rbi = (ps.damage_dealt || 0) / Math.max(1, tdmg / 5);
   const rbiBonus = rbi < 0.6 && kp > 0.7 ? cats_raw.F * 0.3 : 0;
+
+  // DEAD_PENALTY
+  const phaseW = DEAD_PHASE_WEIGHT[role] ?? DEAD_PHASE_WEIGHT.TOP;
+  const deadPhase = calcAdjustedDeadPhase(
+    myParticipantId,
+    killTimeline,
+    levelTimeline,
+    ps.total_time_spent_dead ?? null,
+  );
+  const weightedDead =
+    deadPhase.early * phaseW.early +
+    deadPhase.mid * phaseW.mid +
+    deadPhase.late * phaseW.late;
+  const weightedDeadRatio = weightedDead / Math.max(1, match.game_duration);
+  const deadPenalty =
+    weightedDeadRatio > t.dead
+      ? Math.max(-25, -(weightedDeadRatio - t.dead) * 120)
+      : 0;
+
+  // SURVIVAL_BONUS
+  const lifeRatio =
+    (ps.longest_time_spent_living || 0) / Math.max(1, match.game_duration);
+  const dpm = (ps.damage_dealt || 0) / durMin;
+  const survivalBonus =
+    t.life !== null && lifeRatio >= t.life && t.dpm !== null && dpm >= t.dpm
+      ? Math.min(10, lifeRatio * 12)
+      : 0;
+
   const cats_adj = {
     A: Math.min(287, cats_raw.A * oppBonus),
     B: cats_raw.B,
-    C: Math.min(230, cats_raw.C * oppBonus),
+    C: Math.min(253, cats_raw.C * oppBonus),
     D: cats_raw.D,
     E: cats_raw.E,
     F: Math.min(195, cats_raw.F + rbiBonus),
   };
   const total_adj = Math.min(
     1000,
-    Math.round(Object.values(cats_adj).reduce((a, b) => a + b, 0) + handicap),
+    Math.round(
+      Object.values(cats_adj).reduce((a, b) => a + b, 0) +
+        handicap +
+        survivalBonus +
+        deadPenalty,
+    ),
   );
   const grade =
     total_adj >= 900
@@ -395,7 +679,7 @@ function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
       kp: (kp * 100).toFixed(1),
       ds: (ds * 100).toFixed(1),
       gpm: Math.round(gpm),
-      dpm: Math.round((ps.damage_dealt || 0) / durMin),
+      dpm: Math.round(dpm),
       ge: (ge * 100).toFixed(0),
       oppBonus: oppBonus.toFixed(3),
       handicap: Math.round(handicap),
@@ -410,6 +694,15 @@ function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
       og15: opp15.gold ?? "-",
       d15: my15.damage ?? "-",
       od15: opp15.damage ?? "-",
+      cs15: my15.cs ?? "-",
+      ocs15: opp15.cs ?? "-",
+      myLv15,
+      oppLv15,
+      deadPenalty: Math.round(deadPenalty),
+      survBonus: Math.round(survivalBonus),
+      lifeRatio: (lifeRatio * 100).toFixed(1),
+      bountyScore: Math.round(raw.A4),
+      questTimeSec: parseQuestTime(ps.quest_time),
     },
   };
 }
@@ -430,6 +723,13 @@ function processMatch(match, playStats, players) {
       deaths: team.reduce((s, p) => s + p.deaths, 0),
       damage: team.reduce((s, p) => s + (p.damage_dealt || 0), 0),
       damageTaken: team.reduce((s, p) => s + (p.total_damage_taken || 0), 0),
+      absorption: team.reduce(
+        (s, p) =>
+          s +
+          (p.total_damage_taken || 0) +
+          (p.damage_self_mitigated || 0) * 0.5,
+        0,
+      ),
       topDmgId: team.reduce(
         (b, p) => ((p.damage_dealt || 0) > (b?.damage_dealt || 0) ? p : b),
         null,
@@ -443,44 +743,13 @@ function processMatch(match, playStats, players) {
   for (const ps of playStats) {
     // ✅ FIX: toLowerCase() 후 소문자로 비교
     const isBlue = (ps.team_side || "").toLowerCase() === "blue";
-    const myTeam = isBlue ? blue : red; // ▼ [수정 1] 내 팀 변수 추가
     const oppTeam = isBlue ? red : blue;
-
-    const role = (ps.position || "").toUpperCase();
     const opp =
       oppTeam.find(
         (p) =>
           (p.position || "").toUpperCase() ===
           (ps.position || "").toUpperCase(),
       ) ?? null;
-
-    const myBaseMmr = getMmr(playerMap[ps.player_id]?.current_tier);
-    const oppBaseMmr = getMmr(playerMap[opp?.player_id]?.current_tier);
-
-    let myLaningMmr = myBaseMmr;
-    let oppLaningMmr = oppBaseMmr;
-
-    if (role === "ADC" || role === "SUP") {
-      const partnerRole = role === "ADC" ? "SUP" : "ADC";
-      const myPartner = myTeam.find(
-        (p) => (p.position || "").toUpperCase() === partnerRole,
-      );
-      const oppPartner = oppTeam.find(
-        (p) => (p.position || "").toUpperCase() === partnerRole,
-      );
-
-      const myPartnerMmr = myPartner
-        ? getMmr(playerMap[myPartner.player_id]?.current_tier)
-        : myBaseMmr;
-      const oppPartnerMmr = oppPartner
-        ? getMmr(playerMap[oppPartner.player_id]?.current_tier)
-        : oppBaseMmr;
-
-      // 원딜/서포터는 듀오의 평균 MMR을 라인전 체급으로 사용
-      myLaningMmr = (myBaseMmr + myPartnerMmr) / 2;
-      oppLaningMmr = (oppBaseMmr + oppPartnerMmr) / 2;
-    }
-
     const score = calcScore(
       ps,
       playerMap[ps.player_id],
@@ -488,7 +757,7 @@ function processMatch(match, playStats, players) {
       playerMap[opp?.player_id],
       match,
       isBlue ? blueAgg : redAgg,
-      { myLaningMmr, oppLaningMmr }, // <== 이 부분 추가됨
+      playStats,
     );
     results.push({
       ps,
@@ -1096,6 +1365,32 @@ function TabCorrection({ data }) {
                   </span>
                 </div>
                 <div>
+                  사망 패널티:{" "}
+                  <span
+                    style={{
+                      color: score.meta.deadPenalty < 0 ? "#FF6B6B" : S.muted,
+                    }}
+                  >
+                    {score.meta.deadPenalty}pt
+                  </span>
+                </div>
+                <div>
+                  생존 보너스:{" "}
+                  <span
+                    style={{
+                      color: score.meta.survBonus > 0 ? "#6BCB77" : S.muted,
+                    }}
+                  >
+                    +{score.meta.survBonus}pt
+                  </span>
+                </div>
+                <div>
+                  생존 비율:{" "}
+                  <span style={{ color: S.accent }}>
+                    {score.meta.lifeRatio}%
+                  </span>
+                </div>
+                <div>
                   RBI 지수:{" "}
                   <span
                     style={{
@@ -1231,9 +1526,12 @@ function TabLaning({ data, match }) {
                   "15분 XP",
                   "15분 골드",
                   "15분 피해",
+                  "15분 CS",
                   "XP점수",
                   "골드점수",
                   "DMG점수",
+                  "CS점수",
+                  "레벨리드",
                 ].map((h) => (
                   <th
                     key={h}
@@ -1285,6 +1583,10 @@ function TabLaning({ data, match }) {
                     <td style={{ padding: "8px 12px", color: "#FF6B6B" }}>
                       {my?.damage?.toLocaleString() ?? "-"}
                     </td>
+                    <td style={{ padding: "8px 12px", color: "#C77DFF" }}>
+                      {(my?.minionsKilled ?? 0) +
+                        (my?.jungleMinionsKilled ?? 0) || "-"}
+                    </td>
                     <td
                       style={{
                         padding: "8px 12px",
@@ -1323,6 +1625,32 @@ function TabLaning({ data, match }) {
                       }}
                     >
                       {Math.round(score.raw.C3)}
+                    </td>
+                    <td
+                      style={{
+                        padding: "8px 12px",
+                        color:
+                          score.raw.C4 > 0
+                            ? "#6BCB77"
+                            : score.raw.C4 < 0
+                              ? "#FF6B6B"
+                              : S.muted,
+                      }}
+                    >
+                      {Math.round(score.raw.C4)}
+                    </td>
+                    <td
+                      style={{
+                        padding: "8px 12px",
+                        color:
+                          score.raw.C5 > 0
+                            ? "#6BCB77"
+                            : score.raw.C5 < 0
+                              ? "#FF6B6B"
+                              : S.muted,
+                      }}
+                    >
+                      {Math.round(score.raw.C5)}
                     </td>
                   </tr>
                 );
@@ -1426,6 +1754,7 @@ function TabDetail({ data, match }) {
   const durMin = Math.max(1, (match.game_duration || 1800) / 60);
   const role = (ps.position || "TOP").toUpperCase();
   const subRows = [
+    // ── 카테고리 A ──────────────────────────────
     [
       "A1",
       "킬 관여율 KP",
@@ -1451,6 +1780,15 @@ function TabDetail({ data, match }) {
       "A",
     ],
     [
+      "A4",
+      "현상금 킬",
+      Math.round(score.raw.A4),
+      30,
+      `${score.meta.bountyScore}pt`,
+      "A",
+    ],
+    // ── 카테고리 B ──────────────────────────────
+    [
       "B1",
       "GPM 효율",
       Math.round(score.raw.B1),
@@ -1466,6 +1804,15 @@ function TabDetail({ data, match }) {
       `${score.meta.ge}%`,
       "B",
     ],
+    [
+      "B3",
+      "골드당 딜효율",
+      Math.round(score.raw.B3),
+      30,
+      `${ps.damage_dealt || 0}/${ps.gold_earned || 0}`,
+      "B",
+    ],
+    // ── 카테고리 C ──────────────────────────────
     [
       "C1",
       "XP 리드(15분)",
@@ -1492,25 +1839,61 @@ function TabDetail({ data, match }) {
     ],
     [
       "C4",
-      "솔로킬",
+      "CS 리드(15분)",
       Math.round(score.raw.C4),
+      30,
+      `${score.meta.cs15} vs ${score.meta.ocs15}`,
+      "C",
+    ],
+    [
+      "C5",
+      "레벨 리드(15분)",
+      Math.round(score.raw.C5),
+      20,
+      `Lv${score.meta.myLv15} vs Lv${score.meta.oppLv15}`,
+      "C",
+    ],
+    [
+      "C6",
+      "솔로킬",
+      Math.round(score.raw.C6),
       40,
       `${ps.solo_kills || 0}회`,
       "C",
     ],
-    ["C5", "첫 포탑", Math.round(score.raw.C5), 60, "object_timeline", "C"],
     [
-      "D1",
-      "동선 유효율",
-      Math.round(score.raw.D1),
-      80,
-      `${score.meta.moveEff}%`,
-      "D",
+      "C7",
+      "첫 포탑",
+      Math.round(score.raw.C7),
+      60,
+      ps.first_tower_kill ? "킬" : ps.first_tower_assist ? "어시스트" : "없음",
+      "C",
     ],
-    ...(role === "JUG"
+    [
+      "C8",
+      "퀘스트 완료",
+      Math.round(score.raw.C8),
+      20,
+      score.meta.questTimeSec !== null
+        ? `${Math.floor(score.meta.questTimeSec / 60)}분${score.meta.questTimeSec % 60}초`
+        : "-",
+      "C",
+    ],
+    // ── 카테고리 D ──────────────────────────────
+    ...(role !== "JUG"
       ? [
           [
-            "D2a",
+            "D1",
+            "동선 유효율",
+            Math.round(score.raw.D1),
+            30,
+            `${score.meta.moveEff}%`,
+            "D",
+          ],
+        ]
+      : [
+          [
+            "D2",
             "바위게 점유",
             Math.round(score.raw.D2_scuttle),
             20,
@@ -1518,41 +1901,68 @@ function TabDetail({ data, match }) {
             "D",
           ],
           [
-            "D2b",
-            "카정 효율",
-            Math.round(score.raw.D2_counter),
+            "D3a",
+            "카정(소형)",
+            Math.round(score.raw.D3_small),
             25,
             `${ps.enemy_jungle_minions_kills || 0}킬`,
             "D",
           ],
           [
-            "D2c",
+            "D3b",
+            "카정(대형)",
+            Math.round(score.raw.D3_large),
+            25,
+            `${ps.enemy_jungle_monster_kills || 0}킬`,
+            "D",
+          ],
+          [
+            "D4",
             "갱킹 킬",
-            Math.round(score.raw.D2_gank),
+            Math.round(score.raw.D4),
             25,
             `${ps.kills_early_jungle || 0}회`,
             "D",
           ],
+        ]),
+    ...(["MID", "SUP", "JUG"].includes(role)
+      ? [
+          [
+            "D5",
+            "로밍 킬",
+            Math.round(score.raw.D5),
+            20,
+            `${ps.kills_early_roaming || 0}회`,
+            "D",
+          ],
         ]
       : []),
+    // ── 카테고리 E ──────────────────────────────
     [
       "E1",
-      "제어와드",
+      "비전 점수",
       Math.round(score.raw.E1),
       50,
-      `${ps.vision_wards_bought || 0}개`,
+      `${ps.vision_score || 0} (${((ps.vision_score || 0) / durMin).toFixed(1)}/min)`,
       "E",
     ],
     [
       "E2",
-      "시야 활동",
+      "제어와드",
       Math.round(score.raw.E2),
-      50,
-      ps.vision_score != null
-        ? `score:${ps.vision_score}`
-        : `${ps.wards_placed || 0}설치/${ps.wards_killed || 0}제거`,
+      40,
+      `${ps.vision_wards_bought || 0}개`,
       "E",
     ],
+    [
+      "E3",
+      "와드 제거",
+      Math.round(score.raw.E3),
+      30,
+      `${ps.wards_killed || 0}개`,
+      "E",
+    ],
+    // ── 카테고리 F ──────────────────────────────
     [
       "F1",
       "CC 기여",
@@ -1566,7 +1976,15 @@ function TabDetail({ data, match }) {
       "피해 흡수",
       Math.round(score.raw.F2),
       75,
-      `${(ps.total_damage_taken || 0).toLocaleString()}`,
+      `${(ps.total_damage_taken || 0).toLocaleString()} (+완충${(ps.damage_self_mitigated || 0).toLocaleString()})`,
+      "F",
+    ],
+    [
+      "F3",
+      "구조물 기여",
+      Math.round(score.raw.F3),
+      40,
+      `포탑${ps.turret_takedowns || 0} 억제기${ps.inhibitor_takedowns || 0}`,
       "F",
     ],
   ];
@@ -2095,12 +2513,9 @@ function TabRatingPreview({ data, match }) {
     const isBlue = (ps.team_side ?? "").toLowerCase() === "blue";
     const isWin = isBlue === blueWin;
     const myMMR = TIER_MMR[parseTierKey(playerInfo?.current_tier)] ?? 1200;
-
-    const myTeamAvg = isBlue ? blueAvg : redAvg; // <-- 추가: 우리 팀 평균 MMR
-
     const oppAvg = isBlue ? redAvg : blueAvg;
     const elo = calcElo({
-      myMMR: myTeamAvg,
+      myMMR,
       oppAvgMMR: oppAvg,
       isWin,
       gameScore: score.total_adj,
@@ -2688,7 +3103,7 @@ export default function App() {
               marginBottom: 12,
             }}
           >
-            SCORE ENGINE v1.2
+            SCORE ENGINE v2.0
           </div>
           <div style={{ fontSize: 32, marginBottom: 12 }}>⏳</div>
           <div style={{ fontSize: 13, color: S.muted }}>
@@ -2799,7 +3214,7 @@ export default function App() {
                 marginBottom: 4,
               }}
             >
-              SCORE ENGINE v1.2
+              SCORE ENGINE v2.0
             </div>
             <div style={{ fontSize: 20, fontWeight: 700, color: S.accent }}>
               매치 선택
@@ -2944,7 +3359,7 @@ export default function App() {
                 marginBottom: 3,
               }}
             >
-              SCORE ENGINE v1.2
+              SCORE ENGINE v2.0
             </div>
             <div style={{ fontSize: 17, fontWeight: 700, color: S.accent }}>
               📊 {match.match_id}
