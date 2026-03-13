@@ -1,10 +1,8 @@
 // ═══════════════════════════════════════════════════════════════
-// src/App.jsx  ─  버그 수정본
-// 수정 내용: toLowerCase() 후 대문자 비교 버그 전수 수정
-//   "Blue"/"Red" → "blue"/"red" (toLowerCase 이후 비교는 항상 소문자)
+// src/App.jsx  ─  모든 import는 반드시 파일 최상단에 위치해야 합니다
 // ═══════════════════════════════════════════════════════════════
 import { useState, useEffect } from "react";
-import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
+import { SUPABASE_URL, SUPABASE_KEY } from "../my-score-app/src/config.js";
 
 // ═══════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -35,10 +33,10 @@ const TIER_COLORS = {
 };
 const ROLE_TARGETS = {
   TOP: { kp: 0.55, dmg: 0.22, gpm: 400, cc: 20, absorb: 0.3, cw: 1.0 },
-  JUG: { kp: 0.7, dmg: 0.18, gpm: 370, cc: 15, absorb: 0.2, cw: 1.0 },
-  MID: { kp: 0.55, dmg: 0.28, gpm: 400, cc: 8, absorb: 0.15, cw: 1.0 },
-  ADC: { kp: 0.55, dmg: 0.28, gpm: 450, cc: 8, absorb: 0.15, cw: 1.0 },
-  SUP: { kp: 0.7, dmg: 0.1, gpm: 250, cc: 30, absorb: 0.2, cw: 2.0 },
+  JUNGLE: { kp: 0.7, dmg: 0.18, gpm: 370, cc: 15, absorb: 0.2, cw: 1.0 },
+  MIDDLE: { kp: 0.55, dmg: 0.28, gpm: 400, cc: 8, absorb: 0.15, cw: 1.0 },
+  BOTTOM: { kp: 0.55, dmg: 0.28, gpm: 450, cc: 8, absorb: 0.15, cw: 1.0 },
+  UTILITY: { kp: 0.7, dmg: 0.1, gpm: 250, cc: 30, absorb: 0.2, cw: 2.0 },
 };
 const CAT_C = {
   A: "#FF6B6B",
@@ -57,7 +55,13 @@ const CAT_L = {
   F: "팀 지원",
 };
 const CAT_M = { A: 250, B: 150, C: 200, D: 150, E: 100, F: 150 };
-const POS_ICON = { TOP: "⬆", JUG: "🌿", MID: "⚡", ADC: "🎯", SUP: "🛡" };
+const POS_ICON = {
+  TOP: "⬆",
+  JUNGLE: "🌿",
+  MIDDLE: "⚡",
+  BOTTOM: "🎯",
+  UTILITY: "🛡",
+};
 const GRADE_C = {
   "S+": "#FFD700",
   S: "#E0E8FF",
@@ -78,29 +82,11 @@ const S = {
 };
 
 // ═══════════════════════════════════════════════════════════════
-// ELO 시스템 상수
-// ═══════════════════════════════════════════════════════════════
-const RANK_TIERS = [
-  { rank: "IRON", min: 0, max: 399, div: 4 },
-  { rank: "BRONZE", min: 400, max: 799, div: 4 },
-  { rank: "SILVER", min: 800, max: 1199, div: 4 },
-  { rank: "GOLD", min: 1200, max: 1599, div: 4 },
-  { rank: "PLATINUM", min: 1600, max: 1999, div: 4 },
-  { rank: "EMERALD", min: 2000, max: 2399, div: 4 },
-  { rank: "DIAMOND", min: 2400, max: 2799, div: 4 },
-  { rank: "MASTER", min: 2800, max: 2999, div: 1 },
-  { rank: "GRANDMASTER", min: 3000, max: 3199, div: 1 },
-  { rank: "CHALLENGER", min: 3200, max: 9999, div: 1 },
-];
-const DIV_NAMES = ["IV", "III", "II", "I"];
-
-// ═══════════════════════════════════════════════════════════════
 // TIMELINE ENGINE
 // ═══════════════════════════════════════════════════════════════
-const POS_IDX = { TOP: 0, JUG: 1, MID: 2, ADC: 3, SUP: 4 };
+const POS_IDX = { TOP: 0, JUN: 1, MID: 2, ADC: 3, SUP: 4 };
 
 function getParticipantIdx(teamSide, position) {
-  // ✅ FIX: toLowerCase() 후 소문자로 비교
   const base = (teamSide || "").toLowerCase() === "blue" ? 1 : 6;
   return base + (POS_IDX[(position || "TOP").toUpperCase()] ?? 0);
 }
@@ -142,7 +128,6 @@ function calcMoveEfficiency(timeline, participantIdx, teamSide) {
   if (frames.length < 2) return 0.6;
   let totalDist = 0,
     effectiveDist = 0;
-  // ✅ FIX: toLowerCase() 후 소문자로 비교
   const enemyBase =
     (teamSide || "").toLowerCase() === "blue"
       ? BLUE_ENEMY_BASE
@@ -209,10 +194,10 @@ function sbClient(url, key) {
 function parseTierKey(str) {
   if (!str) return "GOLD";
   const k = (str || "").toUpperCase().split(/[\s_]/)[0];
-  return TIER_MMR[k] !== undefined ? k : "GOLD";
+  return TIER_MMR[k] ? k : "GOLD";
 }
 function getMmr(tier) {
-  return TIER_MMR[parseTierKey(tier)] ?? 1200;
+  return TIER_MMR[parseTierKey(tier)] ?? 1325;
 }
 
 function detectFirstTower(match, playerId) {
@@ -234,7 +219,7 @@ function detectFirstTower(match, playerId) {
   return { kill: false, assist: false, time: null };
 }
 
-function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
+function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats) {
   const role = (ps.position || "TOP").toUpperCase();
   const t = ROLE_TARGETS[role] ?? ROLE_TARGETS.TOP;
   const durMin = Math.max(1, (match.game_duration || 1800) / 60);
@@ -245,8 +230,10 @@ function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
   const opp15 = oppIdx
     ? getAt15(timeline, oppIdx)
     : { xp: null, gold: null, damage: null };
+  const hasTimeline = my15.gold !== null;
   const raw = {};
 
+  // A: COMBAT
   const tkills = Math.max(1, teamStats.kills);
   const kp = (ps.kills + ps.assists) / tkills;
   raw.A1 = Math.min(
@@ -263,11 +250,13 @@ function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
     (dmgShare / t.dmg) * 80 + (teamStats.topDmgId === ps.player_id ? 10 : 0),
   );
 
+  // B: ECONOMY
   const gpm = (ps.gold_earned || 0) / durMin;
   raw.B1 = Math.min(75, (gpm / t.gpm) * 60);
   const ge = ps.gold_earned > 0 ? (ps.gold_spent || 0) / ps.gold_earned : 0;
   raw.B2 = Math.min(75, ge * 70) + (ge < 0.7 ? -10 : 0);
 
+  // C: LANING
   raw.C1 =
     my15.xp !== null && opp15.xp !== null
       ? Math.max(-20, Math.min(40, ((my15.xp - opp15.xp) / 500) * 40))
@@ -291,13 +280,27 @@ function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
         : 0,
   );
 
+  // D: MOVEMENT
   const moveEff = calcMoveEfficiency(timeline, myIdx, ps.team_side);
   raw.D1 = Math.min(80, moveEff * 84);
   raw.D2_scuttle = 0;
   raw.D2_counter = 0;
   raw.D2_gank = 0;
   raw.D2 = 0;
-  if (role === "JUG") {
+  //   if (role === "JUNGLE") {
+  //     const estScuttles = Math.max(1, Math.floor(durMin / 5));
+  //     raw.D2_scuttle = Math.min(
+  //       20,
+  //       ((ps.scuttle_crab_kills || 0) / estScuttles) * 40,
+  //     );
+  //     raw.D2_counter = Math.min(
+  //       25,
+  //       ((ps.enemy_jungle_minions_kills || 0) / 30) * 50,
+  //     );
+  //     raw.D2_gank = Math.min(25, (ps.kills_early_jungle || 0) * 7);
+  //     raw.D2 = raw.D2_scuttle + raw.D2_counter + raw.D2_gank;
+  //   }
+  if (role === "JUNGLE") {
     const estScuttles = Math.max(1, Math.floor(durMin / 5));
     raw.D2_scuttle = Math.min(
       20,
@@ -309,8 +312,19 @@ function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
     );
     raw.D2_gank = Math.min(25, (ps.kills_early_jungle || 0) * 7);
     raw.D2 = raw.D2_scuttle + raw.D2_counter + raw.D2_gank;
+  } else if (role === "MIDDLE" || role === "UTILITY") {
+    // 미드, 서포터 로밍/합류 보너스 개방 (로밍 성공 및 오브젝트 교전 합류)
+    raw.D2_scuttle = Math.min(10, ((ps.scuttle_crab_kills || 0) / 2) * 20); // 바위게/유충 교전 기여
+    // 타 라인 개입 성공 (DB에 roam_kills 등의 필드가 없다면 기존 초반 킬/어시스트 필드를 활용합니다)
+    raw.D2_gank = Math.min(
+      20,
+      (ps.kills_early_jungle || ps.killsOnOtherLanesEarlyJungleAsLaner || 0) *
+        5,
+    );
+    raw.D2 = raw.D2_scuttle + raw.D2_gank;
   }
 
+  // E: VISION
   const cwP10 = (ps.vision_wards_bought || 0) / (durMin / 10);
   raw.E1 = Math.min(50, (cwP10 / t.cw) * 45);
   raw.E2 =
@@ -322,14 +336,19 @@ function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
             40,
         );
 
+  // F: SUPPORT
   raw.F1 = Math.min(75, ((ps.total_time_cc_dealt || 0) / durMin / t.cc) * 65);
   const tabsorb = Math.max(1, teamStats.damageTaken);
   raw.F2 = Math.min(
     75,
     ((ps.total_damage_taken || 0) / tabsorb / t.absorb) * 65,
   );
+  //   const dMax = role === "JUNGLE" ? 150 : 80;
+  // 기존 if
+  let dMax = 80;
+  if (role === "JUNGLE") dMax = 150;
+  else if (role === "MIDDLE" || role === "UTILITY") dMax = 110; // 로밍 점수(최대 30) 반영
 
-  const dMax = role === "JUG" ? 150 : 80;
   const cats_raw = {
     A: Math.min(250, ((raw.A1 + raw.A2 + raw.A3) / 250) * 250),
     B: Math.min(150, raw.B1 + raw.B2),
@@ -349,12 +368,7 @@ function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
   const oppMmr = getMmr(oppInfo?.current_tier);
   const allMmr = teamStats.allMmr ?? [myMmr];
   const avgMmr = allMmr.reduce((a, b) => a + b, 0) / allMmr.length;
-
-  const effMyMmr = laneMmrs?.myLaningMmr ?? myMmr;
-  const effOppMmr = laneMmrs?.oppLaningMmr ?? oppMmr;
-
-  const oppBonus = Math.max(0.8, 1 + ((effOppMmr - effMyMmr) / 2000) * 0.5);
-
+  const oppBonus = Math.max(0.8, 1 + ((oppMmr - myMmr) / 2000) * 0.5);
   const handicap = Math.min(60, Math.max(0, ((avgMmr - myMmr) / 100) * 15));
   const rbi = (ps.damage_dealt || 0) / Math.max(1, tdmg / 5);
   const rbiBonus = rbi < 0.6 && kp > 0.7 ? cats_raw.F * 0.3 : 0;
@@ -402,7 +416,7 @@ function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
       rbi: rbi.toFixed(2),
       myMmr,
       oppMmr,
-      hasTimeline: my15.gold !== null,
+      hasTimeline,
       moveEff: (moveEff * 100).toFixed(1),
       xp15: my15.xp ?? "-",
       ox15: opp15.xp ?? "-",
@@ -416,14 +430,12 @@ function calcScore(ps, playerInfo, opp, oppInfo, match, teamStats, laneMmrs) {
 
 function processMatch(match, playStats, players) {
   const playerMap = Object.fromEntries(players.map((p) => [p.player_id, p]));
-  // ✅ FIX: toLowerCase() 후 소문자로 비교
   const blue = playStats.filter(
     (p) => (p.team_side || "").toLowerCase() === "blue",
   );
   const red = playStats.filter(
     (p) => (p.team_side || "").toLowerCase() === "red",
   );
-
   function teamAgg(team) {
     return {
       kills: team.reduce((s, p) => s + p.kills, 0),
@@ -441,46 +453,14 @@ function processMatch(match, playStats, players) {
     redAgg = teamAgg(red);
   const results = [];
   for (const ps of playStats) {
-    // ✅ FIX: toLowerCase() 후 소문자로 비교
     const isBlue = (ps.team_side || "").toLowerCase() === "blue";
-    const myTeam = isBlue ? blue : red; // ▼ [수정 1] 내 팀 변수 추가
     const oppTeam = isBlue ? red : blue;
-
-    const role = (ps.position || "").toUpperCase();
     const opp =
       oppTeam.find(
         (p) =>
           (p.position || "").toUpperCase() ===
           (ps.position || "").toUpperCase(),
       ) ?? null;
-
-    const myBaseMmr = getMmr(playerMap[ps.player_id]?.current_tier);
-    const oppBaseMmr = getMmr(playerMap[opp?.player_id]?.current_tier);
-
-    let myLaningMmr = myBaseMmr;
-    let oppLaningMmr = oppBaseMmr;
-
-    if (role === "ADC" || role === "SUP") {
-      const partnerRole = role === "ADC" ? "SUP" : "ADC";
-      const myPartner = myTeam.find(
-        (p) => (p.position || "").toUpperCase() === partnerRole,
-      );
-      const oppPartner = oppTeam.find(
-        (p) => (p.position || "").toUpperCase() === partnerRole,
-      );
-
-      const myPartnerMmr = myPartner
-        ? getMmr(playerMap[myPartner.player_id]?.current_tier)
-        : myBaseMmr;
-      const oppPartnerMmr = oppPartner
-        ? getMmr(playerMap[oppPartner.player_id]?.current_tier)
-        : oppBaseMmr;
-
-      // 원딜/서포터는 듀오의 평균 MMR을 라인전 체급으로 사용
-      myLaningMmr = (myBaseMmr + myPartnerMmr) / 2;
-      oppLaningMmr = (oppBaseMmr + oppPartnerMmr) / 2;
-    }
-
     const score = calcScore(
       ps,
       playerMap[ps.player_id],
@@ -488,7 +468,6 @@ function processMatch(match, playStats, players) {
       playerMap[opp?.player_id],
       match,
       isBlue ? blueAgg : redAgg,
-      { myLaningMmr, oppLaningMmr }, // <== 이 부분 추가됨
     );
     results.push({
       ps,
@@ -503,75 +482,7 @@ function processMatch(match, playStats, players) {
   const sigma = Math.sqrt(
     allMmr.reduce((a, m) => a + (m - avgMmr) ** 2, 0) / allMmr.length,
   );
-  return { results, TBI: sigma / Math.max(1, avgMmr), avgMmr, sigma };
-}
-
-// ═══════════════════════════════════════════════════════════════
-// ELO 엔진
-// ═══════════════════════════════════════════════════════════════
-function mmrToRankInfo(mmr) {
-  const m = Math.max(0, mmr);
-  const tier =
-    RANK_TIERS.find((t) => m >= t.min && m <= t.max) ?? RANK_TIERS[0];
-  if (tier.div === 1) {
-    return {
-      rank: tier.rank,
-      division: "",
-      lp: m - tier.min,
-      display: `${tier.rank}`,
-      mmr: m,
-    };
-  }
-  const rel = m - tier.min;
-  const dIdx = Math.min(3, Math.floor(rel / 100));
-  const lp = rel % 100;
-  return {
-    rank: tier.rank,
-    division: DIV_NAMES[dIdx],
-    lp,
-    display: `${tier.rank} ${DIV_NAMES[dIdx]}`,
-    mmr: m,
-  };
-}
-
-function getKFactor(gamesPlayed) {
-  if (gamesPlayed < 10) return 50;
-  if (gamesPlayed < 30) return 35;
-  if (gamesPlayed < 100) return 25;
-  return 20;
-}
-
-function getPerformanceMod(score, isWin) {
-  if (isWin) {
-    if (score >= 800) return 0.5;
-    if (score >= 700) return 0.3;
-    if (score >= 600) return 0.2;
-    if (score >= 500) return 0.1;
-    if (score >= 400) return 0.0;
-    return -0.2;
-  } else {
-    if (score >= 700) return 0.3;
-    if (score >= 600) return 0.15;
-    if (score >= 500) return 0.0;
-    if (score >= 400) return -0.15;
-    return -0.3;
-  }
-}
-
-function calcElo({ myMMR, oppAvgMMR, isWin, gameScore, gamesPlayed }) {
-  const K = getKFactor(gamesPlayed);
-  const expected = 1 / (1 + Math.pow(10, (oppAvgMMR - myMMR) / 400));
-  const base = isWin ? 1 : 0;
-  const perfMod = getPerformanceMod(gameScore, isWin);
-  const adjResult = Math.max(
-    0,
-    Math.min(1, base + perfMod * (1 - Math.abs(base - expected))),
-  );
-  const raw = K * (adjResult - expected);
-  const delta = Math.round(
-    Math.max(isWin ? 5 : -45, Math.min(isWin ? 45 : -5, raw)),
-  );
-  return { delta, K, expected, perfMod, adjResult };
+  return { results, TBI: sigma / avgMmr, avgMmr, sigma };
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -615,7 +526,6 @@ function Bar({ val, max, color, h = 8, rawVal = null }) {
     </div>
   );
 }
-
 function Badge({ text, color }) {
   return (
     <span
@@ -635,14 +545,13 @@ function Badge({ text, color }) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// TAB: 팀 개요
+// TAB COMPONENTS
 // ═══════════════════════════════════════════════════════════════
 function TabOverview({ data, match }) {
   const { results } = data;
   const durMin = Math.round((match.game_duration || 0) / 60);
   return (
     <div>
-      {/* ✅ FIX: "Blue"/"Red" → "blue"/"red" */}
       {["blue", "red"].map((side) => {
         const sr = results
           .filter((r) => (r.ps.team_side || "").toLowerCase() === side)
@@ -657,7 +566,6 @@ function TabOverview({ data, match }) {
                 marginBottom: 8,
               }}
             >
-              {/* ✅ FIX: side === "blue" */}
               {side === "blue" ? "🔵 블루팀" : "🔴 레드팀"}
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -894,9 +802,6 @@ function TabOverview({ data, match }) {
   );
 }
 
-// ═══════════════════════════════════════════════════════════════
-// TAB: 카테고리
-// ═══════════════════════════════════════════════════════════════
 function TabCategories({ data }) {
   const { results } = data;
   return (
@@ -997,9 +902,6 @@ function TabCategories({ data }) {
   );
 }
 
-// ═══════════════════════════════════════════════════════════════
-// TAB: 보정 전/후
-// ═══════════════════════════════════════════════════════════════
 function TabCorrection({ data }) {
   const { results } = data;
   return (
@@ -1184,9 +1086,6 @@ function TabCorrection({ data }) {
   );
 }
 
-// ═══════════════════════════════════════════════════════════════
-// TAB: 라인전 15분
-// ═══════════════════════════════════════════════════════════════
 function TabLaning({ data, match }) {
   const { results } = data;
   const timeline = match.timeline;
@@ -1256,7 +1155,6 @@ function TabLaning({ data, match }) {
               {results.map(({ ps, playerInfo, score }) => {
                 const myIdx = getParticipantIdx(ps.team_side, ps.position);
                 const my = frame15 ? frame15[String(myIdx)] : null;
-                // ✅ FIX: toLowerCase() 후 소문자로 비교
                 const side = (ps.team_side || "").toLowerCase();
                 return (
                   <tr
@@ -1270,7 +1168,6 @@ function TabLaning({ data, match }) {
                       {playerInfo?.game_name ?? `#${ps.player_id}`}
                     </td>
                     <td style={{ padding: "8px 12px" }}>
-                      {/* ✅ FIX: side === "blue" */}
                       <Badge
                         text={side === "blue" ? "블루" : "레드"}
                         color={side === "blue" ? "#6AB4FF" : "#FF7070"}
@@ -1351,7 +1248,6 @@ function TabLaning({ data, match }) {
         </div>
         {results.map(({ ps, playerInfo }) => {
           const myIdx = getParticipantIdx(ps.team_side, ps.position);
-          // ✅ FIX: toLowerCase() 후 소문자로 비교
           const side = (ps.team_side || "").toLowerCase();
           const color = side === "blue" ? "#6AB4FF" : "#FF7070";
           const points = timeline
@@ -1414,9 +1310,6 @@ function TabLaning({ data, match }) {
   );
 }
 
-// ═══════════════════════════════════════════════════════════════
-// TAB: 플레이어 상세
-// ═══════════════════════════════════════════════════════════════
 function TabDetail({ data, match }) {
   const [sel, setSel] = useState(0);
   const { results } = data;
@@ -1507,7 +1400,7 @@ function TabDetail({ data, match }) {
       `${score.meta.moveEff}%`,
       "D",
     ],
-    ...(role === "JUG"
+    ...(role === "JUNGLE"
       ? [
           [
             "D2a",
@@ -1748,9 +1641,6 @@ function TabDetail({ data, match }) {
   );
 }
 
-// ═══════════════════════════════════════════════════════════════
-// TAB: TBI 분석
-// ═══════════════════════════════════════════════════════════════
 function TabTBI({ data }) {
   const { results, TBI, avgMmr, sigma } = data;
   const tbiS =
@@ -1783,7 +1673,7 @@ function TabTBI({ data }) {
           >
             ▶ MMR 분포
           </div>
-          {results.map(({ ps, playerInfo }) => {
+          {results.map(({ ps, playerInfo, score }) => {
             const tier = parseTierKey(playerInfo?.current_tier);
             const mmr = getMmr(tier);
             return (
@@ -1806,7 +1696,7 @@ function TabTBI({ data }) {
                 </div>
                 <Bar
                   val={mmr}
-                  max={3600}
+                  max={2400}
                   color={TIER_COLORS[tier] ?? S.muted}
                   h={8}
                 />
@@ -1998,606 +1888,6 @@ function TabTBI({ data }) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// TAB: 레이팅 변동
-// ═══════════════════════════════════════════════════════════════
-function LPBar({ before, after, color }) {
-  return (
-    <div
-      style={{
-        position: "relative",
-        height: 8,
-        background: "#0A1628",
-        borderRadius: 4,
-        overflow: "hidden",
-      }}
-    >
-      <div
-        style={{
-          position: "absolute",
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: `${Math.max(0, Math.min(100, before))}%`,
-          background: "#1E3A5F",
-          borderRadius: 4,
-        }}
-      />
-      <div
-        style={{
-          position: "absolute",
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: `${Math.max(0, Math.min(100, after))}%`,
-          background: color,
-          borderRadius: 4,
-          opacity: 0.85,
-        }}
-      />
-    </div>
-  );
-}
-
-function DetailChip({ label, value, color }) {
-  return (
-    <div
-      style={{
-        background: "#07090F",
-        border: "1px solid #182040",
-        borderRadius: 6,
-        padding: "6px 10px",
-        textAlign: "center",
-        minWidth: 72,
-      }}
-    >
-      <div
-        style={{
-          fontSize: 9,
-          color: "#4A6080",
-          marginBottom: 3,
-          letterSpacing: 1,
-        }}
-      >
-        {label}
-      </div>
-      <div style={{ fontSize: 13, fontWeight: 700, color: color ?? "#C8D8F0" }}>
-        {value}
-      </div>
-    </div>
-  );
-}
-
-function TabRatingPreview({ data, match }) {
-  const { results } = data;
-  const [gamesInput, setGamesInput] = useState(50);
-
-  // ✅ FIX: toLowerCase() 후 소문자로 비교
-  const blueWin = (match.win_team || "").toLowerCase() === "blue";
-
-  // ✅ FIX: "blue"/"red" 소문자로 비교
-  const getTeamAvgMMR = (side) => {
-    const team = results.filter(
-      (r) => (r.ps.team_side ?? "").toLowerCase() === side,
-    );
-    const sum = team.reduce(
-      (s, r) =>
-        s + (TIER_MMR[parseTierKey(r.playerInfo?.current_tier)] ?? 1200),
-      0,
-    );
-    return sum / Math.max(1, team.length);
-  };
-  // ✅ FIX: "blue"/"red" 소문자 인수
-  const blueAvg = getTeamAvgMMR("blue");
-  const redAvg = getTeamAvgMMR("red");
-
-  const playerElos = results.map(({ ps, playerInfo, score }) => {
-    // ✅ FIX: toLowerCase() 후 소문자로 비교
-    const isBlue = (ps.team_side ?? "").toLowerCase() === "blue";
-    const isWin = isBlue === blueWin;
-    const myMMR = TIER_MMR[parseTierKey(playerInfo?.current_tier)] ?? 1200;
-
-    const myTeamAvg = isBlue ? blueAvg : redAvg; // <-- 추가: 우리 팀 평균 MMR
-
-    const oppAvg = isBlue ? redAvg : blueAvg;
-    const elo = calcElo({
-      myMMR: myTeamAvg,
-      oppAvgMMR: oppAvg,
-      isWin,
-      gameScore: score.total_adj,
-      gamesPlayed: gamesInput,
-    });
-    const before = mmrToRankInfo(myMMR);
-    const after = mmrToRankInfo(myMMR + elo.delta);
-    return { ps, playerInfo, score, isWin, myMMR, oppAvg, elo, before, after };
-  });
-
-  // ✅ FIX: "blue"/"red" 소문자로 비교
-  const blueTeam = playerElos.filter(
-    (p) => (p.ps.team_side ?? "").toLowerCase() === "blue",
-  );
-  const redTeam = playerElos.filter(
-    (p) => (p.ps.team_side ?? "").toLowerCase() === "red",
-  );
-
-  return (
-    <div>
-      {/* 설정 패널 */}
-      <div
-        style={{
-          background: S.panel,
-          border: `1px solid ${S.border}`,
-          borderRadius: 8,
-          padding: "14px 18px",
-          marginBottom: 18,
-          display: "flex",
-          alignItems: "center",
-          gap: 20,
-          flexWrap: "wrap",
-        }}
-      >
-        <div style={{ fontSize: 10, color: S.muted, letterSpacing: 2 }}>
-          ▶ 시뮬레이션 설정
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <span style={{ fontSize: 11, color: S.text }}>누적 게임 수</span>
-          <input
-            type="range"
-            min={0}
-            max={200}
-            value={gamesInput}
-            onChange={(e) => setGamesInput(Number(e.target.value))}
-            style={{ width: 120, accentColor: S.accent }}
-          />
-          <span
-            style={{
-              fontSize: 13,
-              fontWeight: 700,
-              color: S.accent,
-              minWidth: 32,
-              textAlign: "right",
-            }}
-          >
-            {gamesInput}
-          </span>
-        </div>
-        <div style={{ display: "flex", gap: 16, fontSize: 10, color: S.muted }}>
-          <span>
-            K-Factor:{" "}
-            <span style={{ color: S.text, fontWeight: 700 }}>
-              {getKFactor(gamesInput)}
-            </span>
-          </span>
-          <span>
-            블루 평균:{" "}
-            <span style={{ color: "#6AB4FF", fontWeight: 700 }}>
-              {Math.round(blueAvg)}
-            </span>
-          </span>
-          <span>
-            레드 평균:{" "}
-            <span style={{ color: "#FF7070", fontWeight: 700 }}>
-              {Math.round(redAvg)}
-            </span>
-          </span>
-        </div>
-      </div>
-
-      {/* 팀별 카드 */}
-      {[
-        {
-          side: "blue",
-          team: blueTeam,
-          win: blueWin,
-          label: "🔵 블루팀",
-          accent: "#1E6AFF",
-        },
-        {
-          side: "red",
-          team: redTeam,
-          win: !blueWin,
-          label: "🔴 레드팀",
-          accent: "#FF3A3A",
-        },
-      ].map(({ side, team, win, label, accent }) => (
-        <div key={side} style={{ marginBottom: 20 }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              marginBottom: 10,
-            }}
-          >
-            {/* ✅ FIX: side === "blue" */}
-            <span
-              style={{
-                fontSize: 11,
-                color: side === "blue" ? "#6AB4FF" : "#FF7070",
-                letterSpacing: 2,
-              }}
-            >
-              {label}
-            </span>
-            <span
-              style={{
-                fontSize: 10,
-                padding: "2px 8px",
-                borderRadius: 3,
-                background: win ? "#6BCB7722" : "#FF6B6B22",
-                color: win ? "#6BCB77" : "#FF6B6B",
-                border: `1px solid ${win ? "#6BCB7744" : "#FF6B6B44"}`,
-              }}
-            >
-              {win ? "승리" : "패배"}
-            </span>
-          </div>
-
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            {team.map(
-              ({ ps, playerInfo, score, isWin, elo, before, after }) => {
-                const delta = elo.delta;
-                const deltaColor = delta >= 0 ? "#6BCB77" : "#FF6B6B";
-                const rankColor = TIER_COLORS[after.rank] ?? S.text;
-                const promoted =
-                  RANK_TIERS.findIndex((t) => t.rank === after.rank) >
-                  RANK_TIERS.findIndex((t) => t.rank === before.rank);
-                const demoted =
-                  RANK_TIERS.findIndex((t) => t.rank === after.rank) <
-                  RANK_TIERS.findIndex((t) => t.rank === before.rank);
-                return (
-                  <div
-                    key={ps.player_id}
-                    style={{
-                      background: S.panel,
-                      border: `1px solid ${promoted ? "#FFD70055" : demoted ? "#FF6B6B55" : S.border}`,
-                      borderLeft: `3px solid ${accent}`,
-                      borderRadius: 8,
-                      padding: "14px 16px",
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "flex-start",
-                        justifyContent: "space-between",
-                        flexWrap: "wrap",
-                        gap: 10,
-                        marginBottom: 12,
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 10,
-                        }}
-                      >
-                        <span style={{ fontSize: 18 }}>
-                          {POS_ICON[ps.position]}
-                        </span>
-                        <div>
-                          <div
-                            style={{
-                              fontSize: 13,
-                              fontWeight: 700,
-                              color: S.text,
-                            }}
-                          >
-                            {playerInfo?.game_name ?? `#${ps.player_id}`}
-                          </div>
-                          <div style={{ fontSize: 10, marginTop: 2 }}>
-                            <span
-                              style={{
-                                color: TIER_COLORS[before.rank] ?? S.muted,
-                              }}
-                            >
-                              {before.display} {before.lp}LP
-                            </span>
-                            <span style={{ color: S.dim, margin: "0 6px" }}>
-                              →
-                            </span>
-                            <span style={{ color: rankColor, fontWeight: 700 }}>
-                              {after.display} {after.lp}LP
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                      <div style={{ textAlign: "right" }}>
-                        <div
-                          style={{
-                            fontSize: 28,
-                            fontWeight: 700,
-                            color: deltaColor,
-                            lineHeight: 1,
-                          }}
-                        >
-                          {delta >= 0 ? "+" : ""}
-                          {delta}
-                        </div>
-                        <div
-                          style={{ fontSize: 9, color: S.muted, marginTop: 3 }}
-                        >
-                          MMR {before.mmr} → {before.mmr + delta}
-                        </div>
-                      </div>
-                    </div>
-                    <div style={{ marginBottom: 12 }}>
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          fontSize: 9,
-                          color: S.muted,
-                          marginBottom: 4,
-                        }}
-                      >
-                        <span>이전 {before.lp}LP</span>
-                        <span>이후 {after.lp}LP</span>
-                      </div>
-                      <LPBar
-                        before={before.lp}
-                        after={after.lp}
-                        color={deltaColor}
-                      />
-                    </div>
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      <DetailChip
-                        label="게임 점수"
-                        value={`${score.total_adj}pt`}
-                        color={score.gradeColor}
-                      />
-                      <DetailChip
-                        label="등급"
-                        value={score.grade}
-                        color={score.gradeColor}
-                      />
-                      <DetailChip
-                        label="기대 승률"
-                        value={`${(elo.expected * 100).toFixed(1)}%`}
-                        color={
-                          elo.expected < 0.4
-                            ? "#6BCB77"
-                            : elo.expected > 0.6
-                              ? "#FF8C42"
-                              : S.text
-                        }
-                      />
-                      <DetailChip
-                        label="퍼포먼스"
-                        value={`${elo.perfMod >= 0 ? "+" : ""}${elo.perfMod}`}
-                        color={
-                          elo.perfMod > 0
-                            ? "#6BCB77"
-                            : elo.perfMod < 0
-                              ? "#FF6B6B"
-                              : S.muted
-                        }
-                      />
-                      <DetailChip label="K-Factor" value={elo.K} />
-                      <DetailChip
-                        label="결과"
-                        value={isWin ? "✅ WIN" : "❌ LOSS"}
-                        color={isWin ? "#6BCB77" : "#FF6B6B"}
-                      />
-                    </div>
-                    {promoted && (
-                      <div
-                        style={{
-                          marginTop: 10,
-                          padding: "7px 12px",
-                          background: "#FFD70011",
-                          border: "1px solid #FFD70044",
-                          borderRadius: 6,
-                          fontSize: 11,
-                          color: "#FFD700",
-                          textAlign: "center",
-                        }}
-                      >
-                        🎉 승급 &nbsp;
-                        <span style={{ color: TIER_COLORS[before.rank] }}>
-                          {before.display}
-                        </span>
-                        &nbsp;→&nbsp;
-                        <span
-                          style={{
-                            color: TIER_COLORS[after.rank],
-                            fontWeight: 700,
-                          }}
-                        >
-                          {after.display}
-                        </span>
-                      </div>
-                    )}
-                    {demoted && (
-                      <div
-                        style={{
-                          marginTop: 10,
-                          padding: "7px 12px",
-                          background: "#FF6B6B11",
-                          border: "1px solid #FF6B6B44",
-                          borderRadius: 6,
-                          fontSize: 11,
-                          color: "#FF6B6B",
-                          textAlign: "center",
-                        }}
-                      >
-                        ⬇ 강등 &nbsp;
-                        <span style={{ color: TIER_COLORS[before.rank] }}>
-                          {before.display}
-                        </span>
-                        &nbsp;→&nbsp;
-                        <span
-                          style={{
-                            color: TIER_COLORS[after.rank],
-                            fontWeight: 700,
-                          }}
-                        >
-                          {after.display}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                );
-              },
-            )}
-          </div>
-        </div>
-      ))}
-
-      {/* 전체 요약 테이블 */}
-      <div
-        style={{
-          background: S.panel,
-          border: `1px solid ${S.border}`,
-          borderRadius: 8,
-          overflow: "hidden",
-        }}
-      >
-        <div
-          style={{
-            padding: "9px 14px",
-            fontSize: 10,
-            color: S.muted,
-            letterSpacing: 2,
-            borderBottom: `1px solid ${S.border}`,
-          }}
-        >
-          ▶ 전체 요약
-        </div>
-        <div style={{ overflowX: "auto" }}>
-          <table
-            style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}
-          >
-            <thead>
-              <tr style={{ background: "#07090F" }}>
-                {[
-                  "팀",
-                  "포지션",
-                  "소환사",
-                  "현재 티어",
-                  "게임 점수",
-                  "기대 승률",
-                  "퍼포먼스",
-                  "MMR 변동",
-                ].map((h) => (
-                  <th
-                    key={h}
-                    style={{
-                      padding: "7px 12px",
-                      color: S.muted,
-                      textAlign: "left",
-                      fontWeight: 400,
-                      fontSize: 9,
-                      letterSpacing: 1,
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {playerElos.map(({ ps, playerInfo, score, elo, before }) => {
-                const delta = elo.delta;
-                const dc = delta >= 0 ? "#6BCB77" : "#FF6B6B";
-                // ✅ FIX: toLowerCase() 후 소문자로 비교
-                const side = (ps.team_side ?? "").toLowerCase();
-                return (
-                  <tr
-                    key={ps.player_id}
-                    style={{ borderTop: `1px solid ${S.border}` }}
-                  >
-                    <td style={{ padding: "7px 12px" }}>
-                      <span
-                        style={{
-                          fontSize: 9,
-                          padding: "2px 6px",
-                          borderRadius: 3,
-                          background:
-                            side === "blue" ? "#1E6AFF22" : "#FF3A3A22",
-                          color: side === "blue" ? "#6AB4FF" : "#FF7070",
-                          border: `1px solid ${side === "blue" ? "#1E6AFF44" : "#FF3A3A44"}`,
-                        }}
-                      >
-                        {side === "blue" ? "블루" : "레드"}
-                      </span>
-                    </td>
-                    <td style={{ padding: "7px 12px" }}>
-                      {POS_ICON[ps.position]}
-                    </td>
-                    <td
-                      style={{
-                        padding: "7px 12px",
-                        color: S.accent,
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {playerInfo?.game_name ?? `#${ps.player_id}`}
-                    </td>
-                    <td
-                      style={{
-                        padding: "7px 12px",
-                        color: TIER_COLORS[before.rank] ?? S.muted,
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {before.display} {before.lp}LP
-                    </td>
-                    <td
-                      style={{ padding: "7px 12px", color: score.gradeColor }}
-                    >
-                      {score.total_adj}pt ({score.grade})
-                    </td>
-                    <td
-                      style={{
-                        padding: "7px 12px",
-                        color:
-                          elo.expected < 0.4
-                            ? "#6BCB77"
-                            : elo.expected > 0.6
-                              ? "#FF8C42"
-                              : S.text,
-                      }}
-                    >
-                      {(elo.expected * 100).toFixed(1)}%
-                    </td>
-                    <td
-                      style={{
-                        padding: "7px 12px",
-                        color:
-                          elo.perfMod > 0
-                            ? "#6BCB77"
-                            : elo.perfMod < 0
-                              ? "#FF6B6B"
-                              : S.muted,
-                      }}
-                    >
-                      {elo.perfMod >= 0 ? "+" : ""}
-                      {elo.perfMod}
-                    </td>
-                    <td
-                      style={{
-                        padding: "7px 12px",
-                        fontWeight: 700,
-                        color: dc,
-                      }}
-                    >
-                      {delta >= 0 ? "+" : ""}
-                      {delta}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ═══════════════════════════════════════════════════════════════
 // MAIN APP
 // ═══════════════════════════════════════════════════════════════
 export default function App() {
@@ -2611,6 +1901,7 @@ export default function App() {
 
   const sb = sbClient(SUPABASE_URL, SUPABASE_KEY);
 
+  // 앱 시작 시 config 검증 → 자동 연결
   useEffect(() => {
     if (!SUPABASE_URL || !SUPABASE_KEY) {
       setErr(
@@ -2664,9 +1955,9 @@ export default function App() {
     { id: "correction", l: "보정 전/후" },
     { id: "detail", l: "플레이어 상세" },
     { id: "tbi", l: "TBI 분석" },
-    { id: "rating", l: "레이팅 변동" },
   ];
 
+  // ── 로딩 ───────────────────────────────────────────────────
   if (step === "loading")
     return (
       <div
@@ -2701,6 +1992,7 @@ export default function App() {
       </div>
     );
 
+  // ── 에러 ───────────────────────────────────────────────────
   if (step === "error")
     return (
       <div
@@ -2778,6 +2070,7 @@ export default function App() {
       </div>
     );
 
+  // ── 매치 목록 ──────────────────────────────────────────────
   if (step === "matches")
     return (
       <div
@@ -2832,8 +2125,6 @@ export default function App() {
               {matches.map((m) => {
                 const d = new Date(m.game_date);
                 const dur = Math.round((m.game_duration || 0) / 60);
-                // ✅ FIX: toLowerCase() 후 소문자로 비교
-                const winBlue = (m.win_team || "").toLowerCase() === "blue";
                 return (
                   <div
                     key={m.match_id}
@@ -2877,8 +2168,10 @@ export default function App() {
                         />
                       )}
                       <Badge
-                        text={winBlue ? "🔵 블루 승" : "🔴 레드 승"}
-                        color={winBlue ? "#6AB4FF" : "#FF7070"}
+                        text={
+                          m.win_team === "Blue" ? "🔵 블루 승" : "🔴 레드 승"
+                        }
+                        color={m.win_team === "Blue" ? "#6AB4FF" : "#FF7070"}
                       />
                       {loading && selMatch === m.match_id && (
                         <span style={{ color: S.accent }}>⏳</span>
@@ -2900,6 +2193,7 @@ export default function App() {
       </div>
     );
 
+  // ── 점수 대시보드 ──────────────────────────────────────────
   if (step === "score" && scoreData) {
     const { match, processed } = scoreData;
     const { TBI } = processed;
@@ -2912,8 +2206,6 @@ export default function App() {
             ? { l: "🟠 VOLATILE", c: "#FF9F43" }
             : { l: "🔴 ANOMALY", c: "#FF6B6B" };
     const dur = Math.round((match.game_duration || 0) / 60);
-    // ✅ FIX: toLowerCase() 후 소문자로 비교
-    const winBlue = (match.win_team || "").toLowerCase() === "blue";
     return (
       <div
         style={{
@@ -2923,6 +2215,7 @@ export default function App() {
           color: S.text,
         }}
       >
+        {/* 헤더 */}
         <div
           style={{
             background: "linear-gradient(135deg,#070A15,#0F1E3A,#070A15)",
@@ -2970,8 +2263,8 @@ export default function App() {
               <div style={{ fontSize: 9, color: tbiS.c }}>{tbiS.l}</div>
             </div>
             <Badge
-              text={winBlue ? "🔵 블루 승" : "🔴 레드 승"}
-              color={winBlue ? "#6AB4FF" : "#FF7070"}
+              text={match.win_team === "Blue" ? "🔵 블루 승" : "🔴 레드 승"}
+              color={match.win_team === "Blue" ? "#6AB4FF" : "#FF7070"}
             />
             <button
               onClick={() => {
@@ -2995,6 +2288,7 @@ export default function App() {
           </div>
         </div>
 
+        {/* 탭 */}
         <div
           style={{
             display: "flex",
@@ -3056,9 +2350,6 @@ export default function App() {
             <TabDetail data={processed} match={match} />
           )}
           {activeTab === "tbi" && <TabTBI data={processed} />}
-          {activeTab === "rating" && (
-            <TabRatingPreview data={processed} match={match} />
-          )}
         </div>
       </div>
     );

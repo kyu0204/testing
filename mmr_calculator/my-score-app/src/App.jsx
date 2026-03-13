@@ -5,7 +5,7 @@
 //   D3 카정분리 / D5 로밍 / E1~E3 / F2 mitigated / F3 구조물
 //   DEAD_PENALTY / SURVIVAL_BONUS
 // ═══════════════════════════════════════════════════════════════
-import { useState, useEffect } from "react";
+import { useState, useEffect, Component } from "react";
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 
 // ═══════════════════════════════════════════════════════════════
@@ -49,6 +49,12 @@ const ROLE_TARGETS = {
     dead: 0.1,
     dpm: null,
     life: null,
+    ds: 0.22,
+    ddRatio: 8000,
+    csRatio: 0.55,
+    objRate: 0.7,
+    wPer5: 0.8,
+    cwPer10: 0.8,
   },
   JUG: {
     kp: 0.7,
@@ -63,11 +69,17 @@ const ROLE_TARGETS = {
     dead: 0.07,
     dpm: null,
     life: null,
+    ds: 0.15,
+    ddRatio: 7000,
+    csRatio: 0.4,
+    objRate: 0.9,
+    wPer5: 1.2,
+    cwPer10: 0.8,
   },
   MID: {
     kp: 0.55,
     dmg: 0.28,
-    gpm: 400,
+    gpm: 410,
     cc: 8,
     absorb: 0.15,
     cw: 1.0,
@@ -77,11 +89,17 @@ const ROLE_TARGETS = {
     dead: 0.08,
     dpm: 500,
     life: 0.5,
+    ds: 0.18,
+    ddRatio: 10000,
+    csRatio: 0.5,
+    objRate: 0.75,
+    wPer5: 0.8,
+    cwPer10: 0.8,
   },
   ADC: {
     kp: 0.55,
     dmg: 0.28,
-    gpm: 450,
+    gpm: 460,
     cc: 8,
     absorb: 0.15,
     cw: 1.0,
@@ -91,11 +109,17 @@ const ROLE_TARGETS = {
     dead: 0.08,
     dpm: 600,
     life: 0.5,
+    ds: 0.18,
+    ddRatio: 12000,
+    csRatio: 0.62,
+    objRate: 0.7,
+    wPer5: 0.8,
+    cwPer10: 0.8,
   },
   SUP: {
     kp: 0.7,
     dmg: 0.1,
-    gpm: 250,
+    gpm: 260,
     cc: 30,
     absorb: 0.2,
     cw: 2.0,
@@ -105,6 +129,12 @@ const ROLE_TARGETS = {
     dead: 0.14,
     dpm: 200,
     life: 0.4,
+    ds: 0.3,
+    ddRatio: 4000,
+    csRatio: 0.12,
+    objRate: 0.8,
+    wPer5: 2.5,
+    cwPer10: 2.0,
   },
 };
 
@@ -135,7 +165,7 @@ const CAT_L = {
   E: "비전",
   F: "팀 지원",
 };
-const CAT_M = { A: 250, B: 180, C: 220, D: 80, E: 120, F: 150 };
+const CAT_M = { A: 250, B: 180, C: 220, D: 100, E: 120, F: 150 };
 const POS_ICON = { TOP: "⬆", JUG: "🌿", MID: "⚡", ADC: "🎯", SUP: "🛡" };
 const GRADE_C = {
   "S+": "#FFD700",
@@ -210,6 +240,124 @@ function getAt15(timeline, participantIdx) {
 
 const BLUE_ENEMY_BASE = { x: 14000, y: 14000 };
 const RED_ENEMY_BASE = { x: 500, y: 500 };
+
+// ═══════════════════════════════════════════════════════════════
+// 맵 홈 영역 판정 — Python 시각화 코드와 동일한 좌표계
+//   grid_size  = 14820
+//   BASE_RADIUS = 5500   (본진 우물 반경)
+//   LANE_WIDTH  = 2500   (라인 두께)
+//   CORNER_SIZE = 5000   (코너 분기점)
+//   MID_WIDTH   = 2000   (미드 대각선 반폭)
+//   inner_r     = 2500   (CORNER_SIZE - LANE_WIDTH)
+// ═══════════════════════════════════════════════════════════════
+const MAP_G = 14820;
+const MAP_BR = 5500; // BASE_RADIUS
+const MAP_LW = 2500; // LANE_WIDTH
+const MAP_CS = 5000; // CORNER_SIZE
+const MAP_MW = 2000; // MID_WIDTH
+const MAP_IR = 2500; // inner_r = CORNER_SIZE - LANE_WIDTH
+
+/** 좌하단(블루) 본진 또는 우상단(레드) 본진 영역 판정 */
+function isBaseZone(x, y) {
+  return (
+    x * x + y * y < MAP_BR * MAP_BR ||
+    (MAP_G - x) * (MAP_G - x) + (MAP_G - y) * (MAP_G - y) < MAP_BR * MAP_BR
+  );
+}
+
+/** TOP 홈 영역 판정 (수직 구간 + 수평 구간 + 좌상단 곡선 코너) */
+function isTopHome(x, y) {
+  if (isBaseZone(x, y)) return false;
+  // 수직 구간: 좌측 벽
+  if (x < MAP_LW && y >= MAP_BR && y <= MAP_G - MAP_CS) return true;
+  // 수평 구간: 상단 벽
+  if (y > MAP_G - MAP_LW && x >= MAP_CS && x <= MAP_G - MAP_BR) return true;
+  // 좌상단 곡선 코너
+  if (x < MAP_CS && y > MAP_G - MAP_CS) {
+    const dx = x - MAP_CS,
+      dy = y - (MAP_G - MAP_CS);
+    if (dx * dx + dy * dy > MAP_IR * MAP_IR) return true;
+  }
+  return false;
+}
+
+/** BOT/SUP 홈 영역 판정 (수직 구간 + 수평 구간 + 우하단 곡선 코너) */
+function isBotHome(x, y) {
+  if (isBaseZone(x, y)) return false;
+  // 수직 구간: 우측 벽
+  if (x > MAP_G - MAP_LW && y >= MAP_CS && y <= MAP_G - MAP_BR) return true;
+  // 수평 구간: 하단 벽
+  if (y < MAP_LW && x >= MAP_BR && x <= MAP_G - MAP_CS) return true;
+  // 우하단 곡선 코너
+  if (x > MAP_G - MAP_CS && y < MAP_CS) {
+    const dx = x - (MAP_G - MAP_CS),
+      dy = y - MAP_CS;
+    if (dx * dx + dy * dy > MAP_IR * MAP_IR) return true;
+  }
+  return false;
+}
+
+/** MID 홈 영역 판정 (대각선 ±MID_WIDTH) */
+function isMidHome(x, y) {
+  if (isBaseZone(x, y)) return false;
+  return Math.abs(x - y) < MAP_MW;
+}
+
+/**
+ * 역할별 홈 영역 판정
+ * JUG는 홈 영역 개념 없음 → 항상 false (모든 위치가 유효 개입 대상)
+ */
+function isHomeZone(role, x, y) {
+  switch (role) {
+    case "TOP":
+      return isTopHome(x, y);
+    case "ADC":
+    case "BOT":
+    case "SUP":
+      return isBotHome(x, y);
+    case "MID":
+      return isMidHome(x, y);
+    default:
+      return false; // JUG
+  }
+}
+
+/**
+ * kill_timeline 이벤트에서 플레이어의 타라인 개입 횟수 계산
+ * @param {Array}  killTimeline  - match.kill_timeline 파싱 결과
+ * @param {number} participantId - 내 participant_id (1~10)
+ * @param {string} role          - 역할 (TOP/JUG/MID/BOT/SUP)
+ * @param {number} tsFrom        - 시작 timestamp (ms)
+ * @param {number} tsTo          - 종료 timestamp (ms), -1이면 끝까지
+ * @returns {{ kills: number, assists: number, total: number }}
+ */
+function countAwayKillEvents(killTimeline, participantId, role, tsFrom, tsTo) {
+  if (!Array.isArray(killTimeline) || killTimeline.length === 0) {
+    return { kills: 0, assists: 0, total: 0 };
+  }
+  let kills = 0,
+    assists = 0;
+  for (const ev of killTimeline) {
+    const ts = ev.timestamp ?? ev.ts ?? 0;
+    if (ts < tsFrom) continue;
+    if (tsTo !== -1 && ts > tsTo) continue;
+    const pos = ev.position ?? ev.pos ?? null;
+    if (!pos) continue;
+    const { x, y } = pos;
+    // 홈 영역이거나 본진이면 제외 (타라인이 아님)
+    if (isBaseZone(x, y)) continue;
+    if (isHomeZone(role, x, y)) continue;
+    // 킬러 또는 어시스트 여부 확인
+    const isKiller = (ev.killerId ?? ev.killer_id ?? ev.kill) === participantId;
+    const assistArr =
+      ev.assistingParticipantIds ?? ev.assist_ids ?? ev.assist ?? [];
+    const isAssist =
+      Array.isArray(assistArr) && assistArr.includes(participantId);
+    if (isKiller) kills++;
+    if (isAssist) assists++;
+  }
+  return { kills, assists, total: kills + assists };
+}
 
 function calcMoveEfficiency(timeline, participantIdx, teamSide) {
   if (!Array.isArray(timeline) || timeline.length < 3) return 0.6;
@@ -440,8 +588,11 @@ function calcScore(
   for (const evt of killTimeline) {
     const bounty = evt.bounty ?? 0;
     if (bounty < 2) continue;
-    if (evt.killerId === myParticipantId) bountyScore += bounty * 3;
-    else if ((evt.assistIds ?? []).includes(myParticipantId))
+    const killerId = evt.killerId ?? evt.killer_id ?? evt.kill;
+    const assistArr =
+      evt.assistingParticipantIds ?? evt.assist_ids ?? evt.assist ?? [];
+    if (killerId === myParticipantId) bountyScore += bounty * 3;
+    else if (Array.isArray(assistArr) && assistArr.includes(myParticipantId))
       bountyScore += bounty * 1.5;
   }
   raw.A4 = Math.min(30, bountyScore);
@@ -512,49 +663,141 @@ function calcScore(
       ? Math.max(-10, Math.min(20, ((oppQT - myQT) / 60) * 15))
       : 0;
 
-  // ── D. 동선/정글 ─────────────────────────────────────────────
+  // ── D. 맵 개입 — kill_timeline 홈존 좌표 기반 ───────────────
+  //  기준: Python 시각화 코드와 동일한 좌표계
+  //    isHomeZone(role, x, y) → 홈 라인 내 위치 → 제외
+  //    타라인 = 홈존 밖 + 본진 밖에서 킬/어시스트 발생
+
+  // D_early: 0~15분 타라인 킬/어시스트
+  const dEarly = countAwayKillEvents(
+    killTimeline,
+    myParticipantId,
+    role,
+    0,
+    900000,
+  );
+  // D_late:  15~25분 타라인 킬/어시스트  (라인전 해체 구간)
+  const dLate = countAwayKillEvents(
+    killTimeline,
+    myParticipantId,
+    role,
+    900000,
+    1500000,
+  );
+  // D_split: 25분~ 타라인 킬/어시스트 (스플릿/후반 운영)
+  const dSplit = countAwayKillEvents(
+    killTimeline,
+    myParticipantId,
+    role,
+    1500000,
+    -1,
+  );
+
+  // fallback: kill_timeline 없을 때 기존 API 필드 활용
+  const earlyFallback = ps.kills_early_roaming || 0;
+  const earlyCount = killTimeline.length > 0 ? dEarly.total : earlyFallback;
+  const lateCount = killTimeline.length > 0 ? dLate.total : 0;
+  const splitCount = killTimeline.length > 0 ? dSplit.total : 0;
+
+  // JUG는 D_early 대신 C' 카테고리로 대체 → D_early 감점 없음, 개입은 전 맵 허용
+  // JUG의 D 점수: 0~15분 킬/어시 (홈존 개념 없이 모든 킬 유효)
+  const jugEarlyAll =
+    role === "JUG"
+      ? killTimeline.length > 0
+        ? killTimeline.filter((e) => {
+            const ts = e.timestamp ?? e.ts ?? 0;
+            if (ts > 900000) return false;
+            const isK =
+              (e.killerId ?? e.killer_id ?? e.kill) === myParticipantId;
+            const assistArr =
+              e.assistingParticipantIds ?? e.assist_ids ?? e.assist ?? [];
+            const isA =
+              Array.isArray(assistArr) && assistArr.includes(myParticipantId);
+            return isK || isA;
+          }).length
+        : (ps.kills_early_jungle || 0) + earlyFallback
+      : 0;
+
+  // 점수 계산
+  // D_early 배점 55pt: 킬 8pt + 어시 4pt (cap)
+  raw.D_early =
+    role === "JUG"
+      ? Math.min(55, jugEarlyAll * 6)
+      : Math.min(
+          55,
+          dEarly.kills * 8 + dEarly.assists * 4 || earlyFallback * 8,
+        ); // fallback
+
+  // D_late 배점 25pt: 라인전 해체 구간 로밍
+  raw.D_late = Math.min(25, lateCount * 7 || 0);
+
+  // D_split 배점 20pt: 25분~ 스플릿/원거리 개입
+  raw.D_split = Math.min(20, splitCount * 7 || 0);
+
+  // D1 비활성 (kill_timeline 기반으로 대체됨)
   const moveEff = calcMoveEfficiency(timeline, myIdx, ps.team_side);
-  raw.D1 = role === "JUG" ? 0 : Math.min(30, moveEff * 0.3 * 100);
+  raw.D1 = 0;
+  raw.D5 = raw.D_early; // 하위 호환
 
-  // D5 로밍 킬 (MID/SUP/JUG)
-  let roamingScore = (ps.kills_early_roaming || 0) * 8;
-  if (roamingScore > 0 && killTimeline.length > 0) {
-    const roamKills = killTimeline.filter(
-      (e) =>
-        e.killerId === myParticipantId &&
-        e.position !== null &&
-        e.timestamp < 900000,
-    );
-    const confirmedRatio =
-      roamKills.length / Math.max(1, ps.kills_early_roaming || 1);
-    if (confirmedRatio > 0)
-      roamingScore *= Math.min(1.3, 1 + confirmedRatio * 0.3);
-  }
-  raw.D5 = ["MID", "SUP", "JUG"].includes(role)
-    ? Math.min(20, roamingScore)
-    : 0;
-
+  // ── C'. 정글 전용 추가 지표 ──────────────────────────────────
+  raw.C_scuttle = 0;
+  raw.C_camp = 0;
+  raw.C6_jug = 0;
+  raw.C7_jug = 0;
+  raw.C8_jug = 0;
+  // 하위 호환 (더 이상 점수에 반영 안 됨)
   raw.D2_scuttle = 0;
   raw.D3 = 0;
   raw.D3_small = 0;
   raw.D3_large = 0;
   raw.D4 = 0;
+
+  // JUG용 캠프 통계 (meta 표시용, JUG 여부 무관하게 계산)
+  const myTotalCS = ps.cs || 0;
+  const myEnemyCS =
+    (ps.enemy_jungle_minions_kills || 0) + (ps.enemy_jungle_monster_kills || 0);
+  const myOwnCS = Math.max(0, myTotalCS - myEnemyCS);
+  const myInvRate = myEnemyCS / Math.max(1, myTotalCS);
+  const oppTotalCS = opp ? opp.cs || 0 : 0;
+  const oppEnemyCS = opp
+    ? (opp.enemy_jungle_minions_kills || 0) +
+      (opp.enemy_jungle_monster_kills || 0)
+    : 0;
+  const oppOwnCS = Math.max(0, oppTotalCS - oppEnemyCS);
+  const oppInvRate = oppEnemyCS / Math.max(1, Math.max(1, oppTotalCS));
+
   if (role === "JUG") {
+    // C'3: 바위게 점유율 (D에서 C'로 이동)
+    //   추정 총 바위게 수: 5분마다 2마리(블루/레드 각 1) → 게임당 약 durMin/5마리
     const estScuttles = Math.max(1, Math.floor(durMin / 5));
-    raw.D2_scuttle = Math.min(
-      20,
-      ((ps.scuttle_crab_kills || 0) / estScuttles) * 40,
+    raw.C_scuttle = Math.min(
+      30,
+      ((ps.scuttle_crab_kills || 0) / estScuttles) * 50,
     );
-    raw.D3_small = Math.min(
-      25,
-      ((ps.enemy_jungle_minions_kills || 0) / 30) * 25,
-    );
-    raw.D3_large = Math.min(
-      25,
-      ((ps.enemy_jungle_monster_kills || 0) / 6) * 25,
-    );
-    raw.D3 = raw.D3_small + raw.D3_large;
-    raw.D4 = Math.min(25, (ps.kills_early_jungle || 0) * 7);
+
+    // C'4: 정글 캠프 리드 @15 + 카정 성공률 비교
+    //   파트A: @15 CS 리드 (타임라인) — 8캠프 차이 = 만점 25pt
+    const csLead15 =
+      my15.cs !== null && opp15.cs !== null ? my15.cs - opp15.cs : 0;
+    const csScore = Math.max(-20, Math.min(25, (csLead15 / 8) * 20));
+    //   파트B: 카정 성공률 리드 — 20% 차이 = 만점 20pt
+    const invLead = myInvRate - oppInvRate;
+    const invScore = Math.max(-10, Math.min(20, invLead * 100));
+    raw.C_camp = Math.max(-10, Math.min(45, csScore + invScore));
+
+    // C'5: 솔로킬
+    raw.C6_jug = Math.min(25, (ps.solo_kills || 0) * 10);
+
+    // C'6: 첫 포탑 (킬 or 어시스트)
+    raw.C7_jug = ps.first_tower_kill ? 20 : ps.first_tower_assist ? 15 : 0;
+
+    // C'7: 퀘스트 클리어 리드 — 1분 먼저 클리어 = +20pt (cap 30)
+    const qMyJ = parseQuestTime(ps.quest_time);
+    const qOppJ = opp ? parseQuestTime(opp.quest_time) : null;
+    raw.C8_jug =
+      qMyJ !== null && qOppJ !== null
+        ? Math.max(-15, Math.min(30, ((qOppJ - qMyJ) / 60) * 20))
+        : 0;
   }
 
   // ── E. 비전 ──────────────────────────────────────────────────
@@ -566,6 +809,10 @@ function calcScore(
 
   const wkPer5 = (ps.wards_killed || 0) / (durMin / 5);
   raw.E3 = Math.min(30, (wkPer5 / t.wk) * 25);
+
+  // E_scuttle: 라이너 바위게 보너스 (JUG 제외) — 1마리당 +8pt, cap 20pt
+  raw.E_scuttle =
+    role !== "JUG" ? Math.min(20, (ps.scuttle_crab_kills || 0) * 8) : 0;
 
   // ── F. 팀 지원 ────────────────────────────────────────────────
   raw.F1 = Math.min(75, ((ps.total_time_cc_dealt || 0) / durMin / t.cc) * 65);
@@ -585,15 +832,18 @@ function calcScore(
     B: Math.min(180, raw.B1 + raw.B2 + raw.B3),
     C: Math.min(
       220,
-      raw.C1 + raw.C2 + raw.C3 + raw.C4 + raw.C5 + raw.C6 + raw.C7 + raw.C8,
-    ),
-    D: Math.min(
-      80,
       role === "JUG"
-        ? raw.D2_scuttle + raw.D3 + raw.D4 + raw.D5
-        : raw.D1 + raw.D5,
+        ? raw.C1 +
+            raw.C2 +
+            raw.C_scuttle +
+            raw.C_camp +
+            raw.C6_jug +
+            raw.C7_jug +
+            raw.C8_jug
+        : raw.C1 + raw.C2 + raw.C3 + raw.C4 + raw.C5 + raw.C6 + raw.C7 + raw.C8,
     ),
-    E: Math.min(120, raw.E1 + raw.E2 + raw.E3),
+    D: Math.min(100, raw.D_early + raw.D_late + raw.D_split), // JUG도 동일 (전맵 유효)
+    E: Math.min(120, raw.E1 + raw.E2 + raw.E3 + raw.E_scuttle),
     F: Math.min(150, raw.F1 + raw.F2 + raw.F3),
   };
   const total_raw = Math.round(
@@ -703,6 +953,22 @@ function calcScore(
       lifeRatio: (lifeRatio * 100).toFixed(1),
       bountyScore: Math.round(raw.A4),
       questTimeSec: parseQuestTime(ps.quest_time),
+      dEarly,
+      dLate,
+      dSplit,
+      dFallback: killTimeline.length === 0,
+      // JUG 캠프 통계
+      jugMyTotalCS: myTotalCS,
+      jugMyOwnCS: myOwnCS,
+      jugMyEnemyCS: myEnemyCS,
+      jugMyInvRate: (myInvRate * 100).toFixed(1),
+      jugOppTotalCS: oppTotalCS,
+      jugOppOwnCS: oppOwnCS,
+      jugOppEnemyCS: oppEnemyCS,
+      jugOppInvRate: (oppInvRate * 100).toFixed(1),
+      jugCs15: my15.cs ?? "-",
+      jugOppCs15: opp15.cs ?? "-",
+      scuttleCount: ps.scuttle_crab_kills || 0,
     },
   };
 }
@@ -2416,6 +2682,1145 @@ function TabTBI({ data }) {
 }
 
 // ═══════════════════════════════════════════════════════════════
+// TAB: 지표 검사 (실 수치 + 보정 점수 확인)
+// ═══════════════════════════════════════════════════════════════
+
+// 안전한 숫자 변환 헬퍼
+function safeNum(v, fallback = 0) {
+  const n = Number(v);
+  return isFinite(n) ? n : fallback;
+}
+function safeFix(v, d = 1, fallback = "-") {
+  const n = Number(v);
+  return isFinite(n) ? n.toFixed(d) : fallback;
+}
+function safeLoc(v, fallback = "0") {
+  const n = Number(v);
+  return isFinite(n) ? n.toLocaleString() : fallback;
+}
+
+// 에러 경계 클래스
+class MetricsErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { err: null };
+  }
+  static getDerivedStateFromError(e) {
+    return { err: e };
+  }
+  render() {
+    if (this.state.err) {
+      return (
+        <div
+          style={{
+            padding: 24,
+            background: "#1a0808",
+            border: "1px solid #FF6B6B55",
+            borderRadius: 8,
+            color: "#FF6B6B",
+            fontFamily: "monospace",
+            fontSize: 12,
+          }}
+        >
+          <div style={{ fontWeight: 700, marginBottom: 8 }}>
+            ⚠ TabMetrics 렌더링 오류
+          </div>
+          <div style={{ color: "#ffaaaa" }}>{String(this.state.err)}</div>
+          <div style={{ marginTop: 12, color: "#888", fontSize: 10 }}>
+            브라우저 콘솔(F12)에서 상세 스택을 확인하세요.
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function TabMetricsInner({ data, match }) {
+  const { results } = data;
+  const [selIdx, setSelIdx] = useState(0);
+  const safeIdx = Math.min(selIdx, Math.max(0, results.length - 1));
+  const r = results[safeIdx];
+  if (!r) return <div style={{ color: "#888", padding: 24 }}>데이터 없음</div>;
+
+  const { ps, playerInfo, score, opp } = r;
+  const role = (ps.position || "TOP").toUpperCase();
+  const durMin = Math.max(1, safeNum(match.game_duration, 1800) / 60);
+  const t = ROLE_TARGETS[role] ?? ROLE_TARGETS.TOP;
+  const raw = score.raw ?? {};
+  const meta = score.meta ?? {};
+  const catsR = score.cats_raw ?? {};
+  const catsA = score.cats_adj ?? {};
+
+  // ── 팀 집계 (안전) ──────────────────────────────────────────
+  const myTeam = results.filter(
+    (x) =>
+      (x.ps.team_side || "").toLowerCase() ===
+      (ps.team_side || "").toLowerCase(),
+  );
+  const tkills = Math.max(
+    1,
+    myTeam.reduce((s, x) => s + safeNum(x.ps.kills), 0),
+  );
+  const tdeaths = Math.max(
+    1,
+    myTeam.reduce((s, x) => s + safeNum(x.ps.deaths), 0),
+  );
+  const tdmg = Math.max(
+    1,
+    myTeam.reduce((s, x) => s + safeNum(x.ps.damage_dealt), 0),
+  );
+
+  // ── 표시용 수치 (모두 안전하게) ────────────────────────────
+  const V = {
+    kp: safeFix(((safeNum(ps.kills) + safeNum(ps.assists)) / tkills) * 100),
+    ds: safeFix((safeNum(ps.deaths) / tdeaths) * 100),
+    dmgShare: safeFix((safeNum(ps.damage_dealt) / tdmg) * 100),
+    gpm: Math.round(safeNum(ps.gold_earned) / durMin),
+    dpg:
+      ps.gold_earned > 0
+        ? safeFix(safeNum(ps.damage_dealt) / safeNum(ps.gold_earned), 2)
+        : "0",
+    dpm: Math.round(safeNum(ps.damage_dealt) / durMin),
+    ddRatio:
+      ps.deaths > 0
+        ? safeLoc(Math.round(safeNum(ps.damage_dealt) / safeNum(ps.deaths)))
+        : "무사망",
+    vsPM: safeFix(safeNum(ps.vision_score) / durMin, 2),
+    ccPM: safeFix(safeNum(ps.total_time_cc_dealt) / durMin),
+    passiveG: Math.round(Math.max(0, safeNum(match.game_duration) - 110) * 1.9),
+  };
+  const csBase = safeNum(ps.cs) || safeNum(ps.minionsKilled) || 0;
+  V.csEff =
+    safeNum(ps.gold_earned) > 0
+      ? safeFix(
+          ((csBase * 21) / Math.max(1, safeNum(ps.gold_earned) - V.passiveG)) *
+            100,
+        )
+      : "0";
+
+  // ── 지표 행 데이터 (try-catch per row) ─────────────────────
+  function makeRow(id, name, rawVal, target, rawPt, maxPt, detail, opts = {}) {
+    return {
+      id,
+      name,
+      rawVal: String(rawVal ?? "-"),
+      target: String(target ?? ""),
+      rawPt: isFinite(rawPt) ? rawPt : 0,
+      maxPt: maxPt ?? 0,
+      detail: String(detail ?? ""),
+      isBonus: !!opts.bonus,
+      isPenalty: !!opts.penalty,
+    };
+  }
+
+  // ── A 카테고리 ─────────────────────────────────────────────
+  const rowsA = [
+    makeRow(
+      "A1",
+      "킬 관여율 (KP)",
+      `${V.kp}%`,
+      `기준 ${safeFix(safeNum(t.kp) * 100, 0)}%`,
+      Math.round(safeNum(raw.A1)),
+      85,
+      `킬 ${safeNum(ps.kills)} + 어시 ${safeNum(ps.assists)} / 팀킬 ${tkills}`,
+    ),
+    makeRow(
+      "A2",
+      "사망 점유율 (DS)",
+      `${V.ds}%`,
+      `기준 ${safeFix(safeNum(t.ds) * 100, 0)}%`,
+      Math.round(safeNum(raw.A2)),
+      35,
+      `사망 ${safeNum(ps.deaths)} / 팀사망 ${tdeaths}`,
+    ),
+    makeRow(
+      "A3",
+      "전투 기여율 (Combat Share)",
+      `딜 ${safeLoc(safeNum(ps.damage_dealt))}`,
+      `기준 ${safeFix(safeNum(t.dmg) * 100, 0)}%`,
+      Math.round(safeNum(raw.A3)),
+      80,
+      `딜 점유 ${V.dmgShare}% / 흡수 포함 통합`,
+    ),
+    makeRow(
+      "DPD",
+      "Death당 Damage",
+      V.ddRatio,
+      `기준 ${safeLoc(safeNum(t.ddRatio, 8000))}`,
+      Math.round(safeNum(raw.A4)),
+      30,
+      `총 딜 ${safeLoc(safeNum(ps.damage_dealt))} / 사망 ${safeNum(ps.deaths)}회`,
+    ),
+  ];
+
+  // ── B 카테고리 ─────────────────────────────────────────────
+  const rowsB = [
+    makeRow(
+      "B1",
+      "분당 골드 (GPM)",
+      `${V.gpm}/min`,
+      `기준 ${safeNum(t.gpm)}`,
+      Math.round(safeNum(raw.B1)),
+      65,
+      `총 골드 ${safeLoc(safeNum(ps.gold_earned))} / ${durMin.toFixed(0)}분`,
+    ),
+    makeRow(
+      "B3",
+      "골드당 딜 (DPG)",
+      V.dpg,
+      `기준 ${safeNum(t.dpg)}`,
+      Math.round(safeNum(raw.B3)),
+      40,
+      `딜 ${safeLoc(safeNum(ps.damage_dealt))} / 골드 ${safeLoc(safeNum(ps.gold_earned))}`,
+    ),
+    makeRow(
+      "BGT",
+      "CS 골드 효율",
+      `${V.csEff}%`,
+      `기준 ${safeFix(safeNum(t.csRatio, 0.5) * 100, 0)}%`,
+      Math.round(safeNum(raw.B2)),
+      25,
+      `CS ${csBase} / 패시브골드(${V.passiveG}) 제외 기준`,
+    ),
+  ];
+
+  // ── C 카테고리 (JUG / 라이너 분기) ─────────────────────────
+  const g15str = meta.g15 ?? "-";
+  const og15str = meta.og15 ?? "-";
+  const xp15 = meta.xp15 ?? "-";
+  const ox15 = meta.ox15 ?? "-";
+  const d15str = meta.d15 ?? "-";
+  const od15str = meta.od15 ?? "-";
+  const cs15 = meta.cs15 ?? "-";
+  const ocs15 = meta.ocs15 ?? "-";
+  const myLv15 = meta.myLv15 ?? null;
+  const oppLv15 = meta.oppLv15 ?? null;
+  const qSec = meta.questTimeSec ?? null;
+
+  // ── C' JUG 전용 변수 ────────────────────────────────────────
+  const jugCs15 = meta.jugCs15 ?? "-";
+  const jugOppCs15 = meta.jugOppCs15 ?? "-";
+  const jugMyTotalCS = safeNum(meta.jugMyTotalCS);
+  const jugMyOwnCS = safeNum(meta.jugMyOwnCS);
+  const jugMyEnemyCS = safeNum(meta.jugMyEnemyCS);
+  const jugMyInvRate = meta.jugMyInvRate ?? "0";
+  const jugOppTotalCS = safeNum(meta.jugOppTotalCS);
+  const jugOppOwnCS = safeNum(meta.jugOppOwnCS);
+  const jugOppEnemyCS = safeNum(meta.jugOppEnemyCS);
+  const jugOppInvRate = meta.jugOppInvRate ?? "0";
+  const estScuttles = Math.max(1, Math.floor(durMin / 5));
+  const scuttleCount = safeNum(meta.scuttleCount);
+
+  const rowsC_jug = [
+    // C'1: 정글 골드 리드 @15
+    makeRow(
+      "C'1",
+      "정글 골드 리드 @15",
+      g15str !== "-" ? `${safeLoc(safeNum(g15str))}G` : "데이터 없음",
+      g15str !== "-"
+        ? `상대 JUG ${safeLoc(safeNum(og15str))}G (${safeNum(g15str) - safeNum(og15str) >= 0 ? "+" : ""}${(safeNum(g15str) - safeNum(og15str)).toLocaleString()}G)`
+        : "타임라인 없음",
+      Math.round(safeNum(raw.C2)),
+      35,
+      "골드 타임라인 15분 기준 / ±500G = ±35pt",
+    ),
+    // C'2: 정글 XP 리드 @15
+    makeRow(
+      "C'2",
+      "정글 XP 리드 @15",
+      xp15 !== "-" ? `${safeLoc(safeNum(xp15))}xp` : "데이터 없음",
+      xp15 !== "-"
+        ? `상대 JUG ${safeLoc(safeNum(ox15))}xp (${safeNum(xp15) - safeNum(ox15) >= 0 ? "+" : ""}${(safeNum(xp15) - safeNum(ox15)).toLocaleString()}xp)`
+        : "타임라인 없음",
+      Math.round(safeNum(raw.C1)),
+      35,
+      "레벨 진행도(Level Progress) 기반",
+    ),
+    // C'3: 바위게 점유율
+    makeRow(
+      "C'3",
+      "바위게 점유율",
+      `${scuttleCount}회 / 추정 ${estScuttles}회`,
+      `점유율 ${Math.round((scuttleCount / estScuttles) * 100)}% (만점 기준 60%↑)`,
+      Math.round(safeNum(raw.C_scuttle)),
+      30,
+      `점유율×50pt 적용 / 상한 30pt`,
+    ),
+    // C'4: 정글 캠프 리드 @15 + 카정 성공률
+    makeRow(
+      "C'4",
+      "캠프 리드 @15 + 카정 성공률",
+      jugCs15 !== "-"
+        ? `내 CS@15 ${jugCs15} vs 상대 ${jugOppCs15} (${safeNum(jugCs15) - safeNum(jugOppCs15) >= 0 ? "+" : ""}${safeNum(jugCs15) - safeNum(jugOppCs15)}캠프)`
+        : `전체: 내 ${jugMyTotalCS} (본인 ${jugMyOwnCS}+카정 ${jugMyEnemyCS}) / 상대 ${jugOppTotalCS}`,
+      jugCs15 !== "-"
+        ? `카정률 내 ${jugMyInvRate}% vs 상대 ${jugOppInvRate}%`
+        : "타임라인 없음 (전체 기준)",
+      Math.round(safeNum(raw.C_camp)),
+      45,
+      `@15 CS차(×2.5pt/캠프) + 카정률 리드(×100pt) | 본인캠프 ${jugMyOwnCS} / 카정 ${jugMyEnemyCS}개`,
+    ),
+    // C'5: 솔로킬
+    makeRow(
+      "C'5",
+      "솔로킬",
+      `${safeNum(ps.solo_kills)}회`,
+      "1회=10pt (cap 25pt)",
+      Math.round(safeNum(raw.C6_jug)),
+      25,
+      `${safeNum(ps.solo_kills)} × 10 = ${safeNum(ps.solo_kills) * 10}pt`,
+    ),
+    // C'6: 첫 포탑 (킬/어시스트)
+    makeRow(
+      "C'6",
+      "첫 포탑 참여",
+      ps.first_tower_kill ? "킬" : ps.first_tower_assist ? "어시스트" : "없음",
+      "킬 +20pt / 어시스트 +15pt",
+      Math.round(safeNum(raw.C7_jug)),
+      20,
+      "정글러 포탑 기여도 측정 — 어시스트 가점",
+    ),
+    // C'7: 퀘스트 클리어 리드
+    makeRow(
+      "C'7",
+      "퀘스트 클리어 리드",
+      meta.questTimeSec != null
+        ? `${Math.floor(meta.questTimeSec / 60)}분${meta.questTimeSec % 60}초`
+        : "미완료",
+      (() => {
+        const myQ = meta.questTimeSec;
+        const oppQ = opp ? parseQuestTime(opp.quest_time) : null;
+        if (myQ == null) return "내 퀘스트 미완료";
+        if (oppQ == null)
+          return opp ? "상대 미완료 또는 데이터 없음" : "상대 없음";
+        const diff = oppQ - myQ;
+        return `상대 ${Math.floor(oppQ / 60)}분${oppQ % 60}초 (${diff >= 0 ? "+" : ""}${diff}초 리드)`;
+      })(),
+      Math.round(safeNum(raw.C8_jug)),
+      30,
+      "1분 먼저 클리어=+20pt / cap 30pt",
+    ),
+  ];
+
+  const rowsC_lane = [
+    makeRow(
+      "C1",
+      "레벨 진행도 리드 @15",
+      myLv15 != null ? `Lv${myLv15}` : "데이터 없음",
+      myLv15 != null
+        ? `상대 Lv${oppLv15} (리드 ${safeNum(myLv15) - safeNum(oppLv15) >= 0 ? "+" : ""}${safeNum(myLv15) - safeNum(oppLv15)})`
+        : "타임라인 없음",
+      Math.round(safeNum(raw.C1)),
+      45,
+      "XP → getLevelProgress 변환, 1레벨 리드≒+45pt",
+    ),
+    makeRow(
+      "C2",
+      "골드 리드 @15",
+      g15str !== "-" ? `${safeLoc(safeNum(g15str))}G` : "데이터 없음",
+      g15str !== "-"
+        ? `상대 ${safeLoc(safeNum(og15str))}G (리드 ${safeNum(g15str) - safeNum(og15str) >= 0 ? "+" : ""}${(safeNum(g15str) - safeNum(og15str)).toLocaleString()})`
+        : "타임라인 없음",
+      Math.round(safeNum(raw.C2)),
+      40,
+      `±400G=±40pt / 최대 ±20pt cap`,
+    ),
+    makeRow(
+      "C3",
+      "딜 리드 @15",
+      d15str !== "-" ? `${safeLoc(safeNum(d15str))}` : "데이터 없음",
+      d15str !== "-"
+        ? `상대 ${safeLoc(safeNum(od15str))} (리드 ${safeNum(d15str) - safeNum(od15str) >= 0 ? "+" : ""}${(safeNum(d15str) - safeNum(od15str)).toLocaleString()})`
+        : "타임라인 없음",
+      Math.round(safeNum(raw.C3)),
+      35,
+      `±800딜=±35pt / 최대 ±15pt cap`,
+    ),
+    makeRow(
+      "C4",
+      "CS 리드 @15",
+      cs15 !== "-" ? `${cs15}CS` : "데이터 없음",
+      cs15 !== "-"
+        ? `상대 ${ocs15}CS (리드 ${safeNum(cs15) - safeNum(ocs15) >= 0 ? "+" : ""}${safeNum(cs15) - safeNum(ocs15)})`
+        : "타임라인 없음",
+      Math.round(safeNum(raw.C4)),
+      30,
+      `10CS=+15pt / 최대 ±15pt cap`,
+    ),
+    makeRow(
+      "C6",
+      "솔로킬",
+      `${safeNum(ps.solo_kills)}회`,
+      "1회 = 12pt (cap 35)",
+      Math.round(safeNum(raw.C6)),
+      35,
+      `${safeNum(ps.solo_kills)} × 12 = ${safeNum(ps.solo_kills) * 12}pt`,
+    ),
+    makeRow(
+      "C7",
+      "첫 포탑 (홈라인)",
+      ps.first_tower_kill ? "킬" : ps.first_tower_assist ? "어시스트" : "없음",
+      "홈라인 + 15분 이내 조건",
+      Math.round(safeNum(raw.C7)),
+      20,
+      "킬 +20pt / 어시 +10pt / 15분 이후 0pt",
+    ),
+    makeRow(
+      "C8",
+      "퀘스트 완료 시간",
+      qSec != null ? `${Math.floor(qSec / 60)}분${qSec % 60}초` : "미완료",
+      "상대 라이너 비교",
+      Math.round(safeNum(raw.C8)),
+      15,
+      "역할 수행 충실도 지표",
+    ),
+  ];
+
+  // ── D 카테고리 (JUG / 라이너 분기) ─────────────────────────
+  const dFallback = !!meta.dFallback;
+  const dEarly = meta.dEarly ?? { kills: 0, assists: 0, total: 0 };
+  const dLate = meta.dLate ?? { kills: 0, assists: 0, total: 0 };
+  const dSplit = meta.dSplit ?? { kills: 0, assists: 0, total: 0 };
+
+  const rowsD_jug = [
+    makeRow(
+      "D_early",
+      "초반 맵 개입 (0~15분, 전맵)",
+      dFallback
+        ? `${safeNum(ps.kills_early_jungle) + safeNum(ps.kills_early_roaming)}회 (fallback)`
+        : `킬 ${dEarly.kills}회 + 어시 ${dEarly.assists}회`,
+      dFallback
+        ? "API 합산×6pt (cap 55)"
+        : `전체 킬/어시×6 → ${(dEarly.kills + dEarly.assists) * 6}pt (cap 55)`,
+      Math.round(safeNum(raw.D_early)),
+      55,
+      "JUG는 홈존 없음 — 전맵 모든 킬/어시 유효",
+    ),
+    makeRow(
+      "D_late",
+      "중반 맵 개입 (15~25분)",
+      dFallback ? "-" : `킬 ${dLate.kills}회 + 어시 ${dLate.assists}회`,
+      dFallback
+        ? "kill_timeline 미확보"
+        : `(킬+어시)×7 → ${dLate.total * 7}pt (cap 25)`,
+      Math.round(safeNum(raw.D_late)),
+      25,
+      "라인전 해체 구간",
+    ),
+    makeRow(
+      "D_split",
+      "후반 맵 개입 (25분~)",
+      dFallback ? "-" : `킬 ${dSplit.kills}회 + 어시 ${dSplit.assists}회`,
+      dFallback
+        ? "kill_timeline 미확보"
+        : `(킬+어시)×7 → ${dSplit.total * 7}pt (cap 20)`,
+      Math.round(safeNum(raw.D_split)),
+      20,
+      "후반 운영 / 스플릿 지원",
+    ),
+  ];
+
+  const rowsD_lane = [
+    makeRow(
+      "D_early",
+      "초반 타라인 개입 (0~15분)",
+      dFallback
+        ? `${safeNum(ps.kills_early_roaming)}회 (API fallback)`
+        : `킬 ${dEarly.kills}회 + 어시 ${dEarly.assists}회`,
+      dFallback
+        ? "kills_early_roaming (×8pt, cap 55)"
+        : `킬×8 + 어시×4 → ${dEarly.kills * 8 + dEarly.assists * 4}pt (cap 55)`,
+      Math.round(safeNum(raw.D_early)),
+      55,
+      `홈존: 좌측/상단 벽±코너 제외 | 본진 r5500 제외`,
+    ),
+    makeRow(
+      "D_late",
+      "중반 타라인 개입 (15~25분)",
+      dFallback ? "-" : `킬 ${dLate.kills}회 + 어시 ${dLate.assists}회`,
+      dFallback
+        ? "kill_timeline 미확보"
+        : `(킬+어시)×7 → ${dLate.total * 7}pt (cap 25)`,
+      Math.round(safeNum(raw.D_late)),
+      25,
+      "라인전 해체 구간 / 4회 개입 시 만점",
+    ),
+    makeRow(
+      "D_split",
+      "후반 스플릿/로밍 (25분~)",
+      dFallback ? "-" : `킬 ${dSplit.kills}회 + 어시 ${dSplit.assists}회`,
+      dFallback
+        ? "kill_timeline 미확보"
+        : `(킬+어시)×7 → ${dSplit.total * 7}pt (cap 20)`,
+      Math.round(safeNum(raw.D_split)),
+      20,
+      "스플릿 운영 / 3회 개입 시 만점",
+    ),
+  ];
+
+  // ── E 카테고리 ─────────────────────────────────────────────
+  const rowsE = [
+    makeRow(
+      "E1",
+      "시야 점수 (보조)",
+      `${safeNum(ps.vision_score)} (${V.vsPM}/min)`,
+      `기준 ${safeNum(t.vs)}/min`,
+      Math.round(safeNum(raw.E1)),
+      20,
+      "Riot 공식 지표 / inflate 허점으로 보조 사용",
+    ),
+    makeRow(
+      "E2",
+      "와드 설치",
+      `${safeNum(ps.wards_placed)}개 (제어 ${safeNum(ps.vision_wards_bought)}개)`,
+      `기준 ${safeNum(t.wPer5, 0.8)}/5분`,
+      Math.round(safeNum(raw.E2)),
+      50,
+      "WARD_PLACED 이벤트 기반 (파이프라인 필요)",
+    ),
+    makeRow(
+      "E3",
+      "와드 파괴",
+      `${safeNum(ps.wards_killed)}개`,
+      `기준 ${safeNum(t.wk, 0.8)}/5분`,
+      Math.round(safeNum(raw.E3)),
+      30,
+      "WARD_KILL 이벤트 기반 (파이프라인 필요)",
+    ),
+    ...(role !== "JUG"
+      ? [
+          makeRow(
+            "E_SC",
+            "바위게 점유 보너스",
+            `${safeNum(ps.scuttle_crab_kills)}마리`,
+            "1마리=+8pt (cap 20pt) — 라이너 보너스",
+            Math.round(safeNum(raw.E_scuttle)),
+            20,
+            `라이너가 바위게 처치 시 보너스 / 정글 지원 가치`,
+            { bonus: true },
+          ),
+        ]
+      : []),
+  ];
+
+  // ── F 카테고리 ─────────────────────────────────────────────
+  const rowsF = [
+    makeRow(
+      "F_OBJ",
+      "오브젝트 기여율",
+      "-",
+      `기준 ${safeFix(safeNum(t.objRate, 0.75) * 100, 0)}%`,
+      Math.round(safeNum(raw.F_OBJ)),
+      55,
+      "object_timeline 파싱 구현 예정",
+    ),
+    makeRow(
+      "F3",
+      "구조물 기여",
+      `포탑 ${safeNum(ps.turret_takedowns)} / 억제기 ${safeNum(ps.inhibitor_takedowns)}`,
+      "포탑×2 + 억제기×5 / durMin × 10",
+      Math.round(safeNum(raw.F3)),
+      55,
+      `구조물 점수 ${safeNum(ps.turret_takedowns) * 2 + safeNum(ps.inhibitor_takedowns) * 5}`,
+    ),
+    makeRow(
+      "F_DCR",
+      "데스없는 전투 참여",
+      "-",
+      "전투 참여 후 10초 내 생존율",
+      Math.round(safeNum(raw.F_DCR)),
+      55,
+      "kill_timeline 교차 검증 구현 예정",
+    ),
+    makeRow(
+      "F1",
+      "CC 기여 (보너스)",
+      `${V.ccPM}s/min`,
+      `기준 ${safeNum(t.cc)}s/min`,
+      Math.round(safeNum(raw.F1)),
+      30,
+      "보너스 지표: 만점 필수 아님 / +30pt 상한",
+      { bonus: true },
+    ),
+  ];
+
+  // ── 보정 ───────────────────────────────────────────────────
+  const deadPenalty = safeNum(meta.deadPenalty, 0);
+  const phaseW = DEAD_PHASE_WEIGHT[role] ?? DEAD_PHASE_WEIGHT.TOP;
+  const rowsPenalty = [
+    makeRow(
+      "DEAD",
+      "사망 패널티 (DEAD_PENALTY)",
+      `${deadPenalty}pt`,
+      `역할 임계값 ${safeFix(safeNum(t.dead) * 100, 0)}%`,
+      deadPenalty,
+      0,
+      `페이즈별 가중: Early×${phaseW.early} Mid×${phaseW.mid} Late×${phaseW.late}`,
+      { penalty: true },
+    ),
+  ];
+
+  // ── 섹션 목록 ───────────────────────────────────────────────
+  const sections = [
+    {
+      cat: "A",
+      label: "전투 기여",
+      color: CAT_C.A,
+      maxPt: CAT_M.A,
+      rows: rowsA,
+    },
+    {
+      cat: "B",
+      label: "경제 효율",
+      color: CAT_C.B,
+      maxPt: CAT_M.B,
+      rows: rowsB,
+    },
+    {
+      cat: "C",
+      label: role === "JUG" ? "정글 라인전" : "라인전 성과",
+      color: CAT_C.C,
+      maxPt: CAT_M.C,
+      rows: role === "JUG" ? rowsC_jug : rowsC_lane,
+    },
+    {
+      cat: "D",
+      label: "맵 개입",
+      color: CAT_C.D,
+      maxPt: CAT_M.D,
+      rows: role === "JUG" ? rowsD_jug : rowsD_lane,
+    },
+    { cat: "E", label: "비전", color: CAT_C.E, maxPt: CAT_M.E, rows: rowsE },
+    { cat: "F", label: "팀 지원", color: CAT_C.F, maxPt: CAT_M.F, rows: rowsF },
+    {
+      cat: "보정",
+      label: "보정 계수",
+      color: "#888",
+      maxPt: 0,
+      rows: rowsPenalty,
+    },
+  ];
+
+  // ── 미니 바 컴포넌트 ────────────────────────────────────────
+  function MiniBar({ val, max, color, isPenalty }) {
+    const v = isFinite(val) ? val : 0;
+    if (max === 0) {
+      const pct = Math.min(100, (Math.abs(v) / 25) * 100);
+      return (
+        <div
+          style={{
+            background: S.dim,
+            borderRadius: 3,
+            height: 6,
+            width: 80,
+            position: "relative",
+          }}
+        >
+          <div
+            style={{
+              position: "absolute",
+              width: `${pct}%`,
+              height: "100%",
+              background: v < 0 ? "#FF6B6B" : "#6BCB77",
+              borderRadius: 3,
+            }}
+          />
+        </div>
+      );
+    }
+    const pct = Math.max(0, Math.min(100, (v / max) * 100));
+    return (
+      <div
+        style={{
+          background: S.dim,
+          borderRadius: 3,
+          height: 6,
+          width: 80,
+          position: "relative",
+        }}
+      >
+        <div
+          style={{
+            position: "absolute",
+            width: `${pct}%`,
+            height: "100%",
+            background: v < 0 ? "#FF6B6B" : isPenalty ? "#888" : color,
+            borderRadius: 3,
+          }}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      {/* 플레이어 선택 버튼 */}
+      <div
+        style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 20 }}
+      >
+        {results.map(({ ps: p, playerInfo: pi, score: sc }, idx) => (
+          <button
+            key={`${p.player_id}-${idx}`}
+            onClick={() => setSelIdx(idx)}
+            style={{
+              padding: "8px 14px",
+              borderRadius: 6,
+              cursor: "pointer",
+              fontFamily: S.font,
+              fontSize: 11,
+              border: `1px solid ${safeIdx === idx ? S.accent : S.border}`,
+              background: safeIdx === idx ? S.accent + "22" : S.panel,
+              color: safeIdx === idx ? S.accent : S.muted,
+            }}
+          >
+            <span style={{ marginRight: 6 }}>{POS_ICON[p.position]}</span>
+            {pi?.game_name ?? `#${p.player_id}`}
+            <span
+              style={{
+                marginLeft: 8,
+                color: sc.gradeColor ?? S.muted,
+                fontWeight: 700,
+              }}
+            >
+              {sc.grade}
+            </span>
+            <span style={{ marginLeft: 6, color: S.muted }}>
+              {sc.total_adj}pt
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {/* 플레이어 헤더 */}
+      <div
+        style={{
+          background: S.panel,
+          border: `1px solid ${S.border}`,
+          borderRadius: 8,
+          padding: "14px 18px",
+          marginBottom: 16,
+          display: "flex",
+          alignItems: "center",
+          gap: 20,
+          flexWrap: "wrap",
+        }}
+      >
+        <div style={{ fontSize: 42, fontWeight: 700, color: score.gradeColor }}>
+          {score.grade}
+        </div>
+        <div>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>
+            {POS_ICON[ps.position]}{" "}
+            {playerInfo?.game_name ?? `#${ps.player_id}`}
+            <span style={{ fontSize: 11, color: S.muted, marginLeft: 8 }}>
+              {role} · {ps.champion_name}
+            </span>
+          </div>
+          <div style={{ fontSize: 11, color: S.muted, marginTop: 4 }}>
+            K/D/A: {safeNum(ps.kills)}/{safeNum(ps.deaths)}/
+            {safeNum(ps.assists)} · 딜: {safeLoc(safeNum(ps.damage_dealt))} ·
+            골드: {safeLoc(safeNum(ps.gold_earned))} ·{durMin.toFixed(0)}분
+          </div>
+        </div>
+        <div style={{ marginLeft: "auto", display: "flex", gap: 24 }}>
+          {[
+            ["보정 전", score.total_raw, S.muted],
+            ["보정 후", score.total_adj, score.gradeColor],
+            ["DEAD", deadPenalty, deadPenalty < 0 ? "#FF6B6B" : S.muted],
+          ].map(([l, v, c]) => (
+            <div key={l} style={{ textAlign: "center" }}>
+              <div style={{ fontSize: 9, color: S.muted, marginBottom: 2 }}>
+                {l}
+              </div>
+              <div style={{ fontSize: 22, fontWeight: 700, color: c }}>{v}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 카테고리별 지표 테이블 */}
+      {sections.map((sec) => (
+        <div
+          key={sec.cat}
+          style={{
+            marginBottom: 14,
+            background: S.panel,
+            border: `1px solid ${S.border}`,
+            borderRadius: 8,
+            overflow: "hidden",
+          }}
+        >
+          {/* 카테고리 헤더 */}
+          <div
+            style={{
+              padding: "9px 16px",
+              borderBottom: `1px solid ${S.border}`,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              background: sec.color + "18",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span
+                style={{
+                  width: 10,
+                  height: 10,
+                  borderRadius: 2,
+                  background: sec.color,
+                  display: "inline-block",
+                }}
+              />
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: sec.color,
+                  letterSpacing: 2,
+                }}
+              >
+                {sec.cat}
+              </span>
+              <span style={{ fontSize: 11, color: S.muted }}>{sec.label}</span>
+            </div>
+            <div style={{ fontSize: 11 }}>
+              <span style={{ color: S.muted, marginRight: 6 }}>합계</span>
+              <span style={{ fontWeight: 700, color: sec.color }}>
+                {Math.round(safeNum(catsR[sec.cat]))}
+              </span>
+              {sec.maxPt > 0 && (
+                <span style={{ color: S.muted }}>/{sec.maxPt}pt</span>
+              )}
+            </div>
+          </div>
+
+          {/* 지표 행 테이블 */}
+          <div style={{ overflowX: "auto" }}>
+            <table
+              style={{
+                width: "100%",
+                borderCollapse: "collapse",
+                fontSize: 11,
+              }}
+            >
+              <thead>
+                <tr style={{ background: "#0A0F1E" }}>
+                  {[
+                    "ID",
+                    "지표명",
+                    "실제 수치",
+                    "기준/목표",
+                    "점수",
+                    "바",
+                    "상세",
+                  ].map((h) => (
+                    <th
+                      key={h}
+                      style={{
+                        padding: "7px 12px",
+                        color: S.muted,
+                        fontWeight: 400,
+                        textAlign: "left",
+                        whiteSpace: "nowrap",
+                        borderBottom: `1px solid ${S.border}`,
+                      }}
+                    >
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {sec.rows.map((row, i) => {
+                  const pt = isFinite(row.rawPt) ? row.rawPt : 0;
+                  const ptColor = row.isPenalty
+                    ? pt < 0
+                      ? "#FF6B6B"
+                      : S.muted
+                    : row.isBonus
+                      ? pt > 0
+                        ? "#FFD93D"
+                        : S.muted
+                      : pt > 0
+                        ? "#6BCB77"
+                        : pt < 0
+                          ? "#FF6B6B"
+                          : S.muted;
+                  return (
+                    <tr
+                      key={`${row.id}-${i}`}
+                      style={{
+                        background: i % 2 === 0 ? "transparent" : "#ffffff05",
+                        borderBottom: `1px solid ${S.border}11`,
+                      }}
+                    >
+                      <td
+                        style={{
+                          padding: "9px 12px",
+                          color: sec.color,
+                          fontWeight: 700,
+                          fontFamily: "monospace",
+                        }}
+                      >
+                        {row.id}
+                      </td>
+                      <td
+                        style={{
+                          padding: "9px 12px",
+                          color: S.text,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {row.isBonus && (
+                          <span
+                            style={{
+                              fontSize: 9,
+                              color: "#FFD93D",
+                              marginRight: 5,
+                              padding: "1px 4px",
+                              border: "1px solid #FFD93D55",
+                              borderRadius: 3,
+                            }}
+                          >
+                            보너스
+                          </span>
+                        )}
+                        {row.isPenalty && (
+                          <span
+                            style={{
+                              fontSize: 9,
+                              color: "#FF6B6B",
+                              marginRight: 5,
+                              padding: "1px 4px",
+                              border: "1px solid #FF6B6B55",
+                              borderRadius: 3,
+                            }}
+                          >
+                            패널티
+                          </span>
+                        )}
+                        {row.name}
+                      </td>
+                      <td
+                        style={{
+                          padding: "9px 12px",
+                          color: S.accent,
+                          fontFamily: "monospace",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {row.rawVal}
+                      </td>
+                      <td
+                        style={{
+                          padding: "9px 12px",
+                          color: S.muted,
+                          fontSize: 10,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {row.target}
+                      </td>
+                      <td
+                        style={{
+                          padding: "9px 12px",
+                          fontWeight: 700,
+                          color: ptColor,
+                          fontFamily: "monospace",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {row.isPenalty || pt < 0 ? "" : pt > 0 ? "+" : ""}
+                        {pt}
+                        {row.maxPt > 0 && (
+                          <span style={{ color: S.dim, fontWeight: 400 }}>
+                            /{row.maxPt}
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ padding: "9px 12px" }}>
+                        <MiniBar
+                          val={pt}
+                          max={row.maxPt}
+                          color={sec.color}
+                          isPenalty={row.isPenalty}
+                        />
+                      </td>
+                      <td
+                        style={{
+                          padding: "9px 12px",
+                          color: S.muted,
+                          fontSize: 10,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {row.detail}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+
+      {/* 카테고리별 원점수 vs 보정점수 요약 */}
+      <div
+        style={{
+          background: S.panel,
+          border: `1px solid ${S.border}`,
+          borderRadius: 8,
+          padding: "16px 18px",
+          marginBottom: 12,
+        }}
+      >
+        <div
+          style={{
+            fontSize: 10,
+            color: S.muted,
+            letterSpacing: 2,
+            marginBottom: 12,
+          }}
+        >
+          ▶ 카테고리별 원점수 vs 보정점수
+        </div>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          {Object.keys(CAT_L).map((cat) => {
+            const rv = Math.round(safeNum(catsR[cat]));
+            const av = Math.round(safeNum(catsA[cat]));
+            const diff = av - rv;
+            return (
+              <div
+                key={cat}
+                style={{
+                  background: S.bg,
+                  border: `1px solid ${S.border}`,
+                  borderRadius: 6,
+                  padding: "10px 14px",
+                  minWidth: 90,
+                  textAlign: "center",
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 9,
+                    color: CAT_C[cat],
+                    marginBottom: 4,
+                    letterSpacing: 1,
+                  }}
+                >
+                  {cat} {CAT_L[cat]}
+                </div>
+                <div style={{ fontSize: 10, color: S.muted, marginBottom: 2 }}>
+                  원점수
+                </div>
+                <div style={{ fontSize: 18, fontWeight: 700, color: S.text }}>
+                  {rv}
+                </div>
+                <div
+                  style={{
+                    fontSize: 10,
+                    color: S.muted,
+                    marginTop: 4,
+                    marginBottom: 2,
+                  }}
+                >
+                  보정 후
+                </div>
+                <div
+                  style={{ fontSize: 18, fontWeight: 700, color: CAT_C[cat] }}
+                >
+                  {av}
+                </div>
+                <div
+                  style={{
+                    fontSize: 9,
+                    marginTop: 4,
+                    color: diff > 0 ? "#6BCB77" : diff < 0 ? "#FF6B6B" : S.dim,
+                  }}
+                >
+                  {diff > 0 ? "+" : ""}
+                  {diff}
+                </div>
+                <div style={{ marginTop: 6 }}>
+                  <Bar
+                    val={av}
+                    max={CAT_M[cat]}
+                    color={CAT_C[cat]}
+                    rawVal={rv}
+                    h={5}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <div
+          style={{
+            marginTop: 14,
+            paddingTop: 14,
+            borderTop: `1px solid ${S.border}`,
+            display: "flex",
+            gap: 16,
+            flexWrap: "wrap",
+            alignItems: "center",
+          }}
+        >
+          <div style={{ fontSize: 11, color: S.muted }}>
+            원점수:{" "}
+            <span style={{ color: S.text, fontWeight: 700 }}>
+              {score.total_raw}pt
+            </span>
+          </div>
+          <div style={{ fontSize: 11, color: S.muted }}>
+            DEAD 패널티:{" "}
+            <span style={{ color: deadPenalty < 0 ? "#FF6B6B" : S.muted }}>
+              {deadPenalty}pt
+            </span>
+          </div>
+          <div style={{ fontSize: 11, color: S.muted }}>
+            최종:{" "}
+            <span
+              style={{ color: score.gradeColor, fontWeight: 700, fontSize: 15 }}
+            >
+              {score.total_adj}pt
+            </span>
+          </div>
+          <div style={{ marginLeft: "auto" }}>
+            <Badge text={`GRADE ${score.grade}`} color={score.gradeColor} />
+          </div>
+        </div>
+      </div>
+
+      {/* 미구현 안내 */}
+      <div
+        style={{
+          background: "#FFD93D11",
+          border: `1px solid #FFD93D33`,
+          borderRadius: 6,
+          padding: "10px 14px",
+          fontSize: 10,
+          color: "#FFD93D",
+        }}
+      >
+        ⚠ 구현 예정(현재 0pt): D_후반 개입 · F_오브젝트 · F_데스없는전투 · E2/E3
+        이벤트기반 (event_timeline 파이프라인 구축 필요)
+      </div>
+    </div>
+  );
+}
+
+function TabMetrics({ data, match }) {
+  return (
+    <MetricsErrorBoundary>
+      <TabMetricsInner data={data} match={match} />
+    </MetricsErrorBoundary>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
 // TAB: 레이팅 변동
 // ═══════════════════════════════════════════════════════════════
 function LPBar({ before, after, color }) {
@@ -3080,6 +4485,7 @@ export default function App() {
     { id: "detail", l: "플레이어 상세" },
     { id: "tbi", l: "TBI 분석" },
     { id: "rating", l: "레이팅 변동" },
+    { id: "metrics", l: "📊 지표 검사" },
   ];
 
   if (step === "loading")
@@ -3473,6 +4879,9 @@ export default function App() {
           {activeTab === "tbi" && <TabTBI data={processed} />}
           {activeTab === "rating" && (
             <TabRatingPreview data={processed} match={match} />
+          )}
+          {activeTab === "metrics" && (
+            <TabMetrics data={processed} match={match} />
           )}
         </div>
       </div>
